@@ -1,6 +1,6 @@
 # Conduit (Go) — multi-stage build producing a ~25 MB distroless image
 # (vs the ~1–2 GB Python image), idling at ~20–50 MB RSS.
-FROM golang:1.27.3 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build
 WORKDIR /src
 
 # Cache module downloads separately from source changes
@@ -9,7 +9,13 @@ RUN go mod download
 
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /conduit ./cmd/conduit
+# Set by the release workflow from the git tag; local builds report "dev".
+ARG VERSION=dev
+# TARGETOS/TARGETARCH come from buildx, so one Dockerfile builds every
+# platform of a multi-arch image natively (cross-compiled, no emulation).
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath     -ldflags="-s -w -X github.com/MichalOndrejka/conduit/internal/buildinfo.Version=${VERSION}"     -o /conduit ./cmd/conduit
 
 # Distroless "nonroot" runs as UID 65532; pre-own /data here (root, in this
 # build stage) so Docker seeds a freshly created named volume with the right

@@ -11,7 +11,8 @@
 #
 # Install without a clone (this file, published to Docker Hub):
 #   docker compose -f oci://docker.io/michalondrejka/conduit-compose:latest up -d
-# Republish after changing it: `docker compose publish michalondrejka/conduit-compose:latest`.
+# Published by the release workflow as :X.Y.Z (image pinned to that
+# version) and :latest; see docs/releasing.md and docs/install/upgrading.md.
 # Later: `docker compose -p conduit logs conduit`, `... -p conduit down`.
 #
 # From a clone:  docker compose up --build

@@ -84,6 +84,7 @@
           </svg>
         </span>
       </button>
+      <p class="px-3 pt-1 text-xs text-slate-500">{{if eq version "dev"}}dev build{{else}}v{{version}}{{end}}</p>
     </aside>
     <main class="flex-1 min-w-0 p-6 md:p-10 w-full max-w-6xl mx-auto">
       {{block "content" .}}{{end}}

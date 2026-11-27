@@ -961,14 +961,16 @@ func blobsZipShim(h http.HandlerFunc) http.Handler {
 	}))
 }
 
-
 // A rate limit that resets later than maxRetryAfter fails at once with the
 // wait, instead of retrying sooner than the server allows; one that resets
 // soon is waited for.
 func TestRateLimitIsNotRetriedEarly(t *testing.T) {
 	for name, set := range map[string]func(h http.Header){
 		"retry-after": func(h http.Header) { h.Set("Retry-After", "600") },
-		"reset":       func(h http.Header) { h.Set("X-RateLimit-Remaining", "0"); h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)) },
+		"reset": func(h http.Header) {
+			h.Set("X-RateLimit-Remaining", "0")
+			h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		},
 	} {
 		calls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

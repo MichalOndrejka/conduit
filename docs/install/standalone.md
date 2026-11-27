@@ -50,6 +50,8 @@ docker stop conduit qdrant
 
 ## Update
 
+Back up first and read the upgrade notes: [Versions and upgrading](upgrading.md).
+
 ```
 docker pull michalondrejka/conduit:latest
 docker rm -f conduit

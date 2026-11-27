@@ -671,7 +671,7 @@ func TestSyncOfDeletedSourceLeavesNothing(t *testing.T) {
 	svc, st, qd, src := setupPipeline(t, apiSrv.URL)
 	done := make(chan struct{})
 	go func() { svc.Sync(context.Background(), src.ID); close(done) }()
-	<-reached // the sync is fetching
+	<-reached                                 // the sync is fetching
 	if err := st.Delete(src.ID); err != nil { // as the delete handler does, mid-fetch
 		t.Fatal(err)
 	}

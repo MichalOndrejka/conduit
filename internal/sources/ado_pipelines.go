@@ -68,7 +68,7 @@ type adoBuild struct {
 	// Parameters is the JSON object of variables set at queue time.
 	Parameters         string         `json:"parameters"`
 	TemplateParameters map[string]any `json:"templateParameters"`
-	Project struct {
+	Project            struct {
 		Name string `json:"name"`
 	} `json:"project"`
 	Repository struct {

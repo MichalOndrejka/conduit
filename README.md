@@ -34,12 +34,13 @@ source, and **Sync**. Then point your MCP client at it:
 
 - Install: [Docker](docs/install/docker.md),
   [standalone](docs/install/standalone.md), [from source](docs/install/source.md)
+- [Versions and upgrading](docs/install/upgrading.md), [changelog](CHANGELOG.md)
 - [Customization](docs/customization.md): corporate proxy, models, data
 - [Configuration](docs/configuration.md)
 - [Sources](docs/sources.md)
 - [MCP tools](docs/mcp-tools.md)
 - [Dashboard](docs/stats.md)
-- [Architecture & development](docs/go-port.md)
+- [Architecture & development](docs/go-port.md), [releasing](docs/releasing.md)
 
 ## License
 

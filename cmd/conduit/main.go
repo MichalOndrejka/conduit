@@ -18,6 +18,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/MichalOndrejka/conduit/internal/buildinfo"
 	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/embedstate"
 	"github.com/MichalOndrejka/conduit/internal/health"
@@ -40,6 +41,11 @@ func main() {
 	// Dispatched before any setup so a probe never starts health monitors or
 	// touches the data dir.
 	//   conduit healthcheck
+	//   conduit version
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println(buildinfo.Version)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		if err := runHealthcheck(); err != nil {
 			fmt.Fprintln(os.Stderr, "unhealthy:", err)
@@ -169,7 +175,7 @@ func main() {
 	syncSvc.SetRecorder(statsRec)
 
 	// ── MCP server (streamable HTTP at /mcp) ───────────────────────────────
-	mcpServer := server.NewMCPServer("Conduit", version, server.WithToolHandlerMiddleware(statsRec.ToolMiddleware))
+	mcpServer := server.NewMCPServer("Conduit", buildinfo.Version, server.WithToolHandlerMiddleware(statsRec.ToolMiddleware))
 	mcptools.RegisterTools(mcpServer, searchSvc, memorySvc)
 	mcptools.RegisterSyncTool(mcpServer, sourceStore, syncSvc)
 	mcptools.RegisterPullRequestTool(mcpServer, sourceStore, secretsStore)
@@ -201,8 +207,8 @@ func main() {
 	srv.RegisterOnShutdown(webServer.CloseEvents)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.ListenAndServe() }()
-	log.Printf("Conduit (Go) listening on %s — qdrant=%s embedding=%s config=%s data=%s",
-		srv.Addr, cfg.Qdrant.URL, cfg.Embedding.Model, config.Path(), dataDir)
+	log.Printf("Conduit %s listening on %s — qdrant=%s embedding=%s config=%s data=%s",
+		buildinfo.Version, srv.Addr, cfg.Qdrant.URL, cfg.Embedding.Model, config.Path(), dataDir)
 
 	select {
 	case err := <-serveErr:
@@ -212,8 +218,6 @@ func main() {
 	stop() // a second signal now kills the process immediately
 	shutdown(srv, syncSvc)
 }
-
-const version = "0.1.0"
 
 // statsRetention is how long the Stats page keeps events.
 const statsRetention = 7 * 24 * time.Hour

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/MichalOndrejka/conduit/internal/buildinfo"
 	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/health"
 	"github.com/MichalOndrejka/conduit/internal/memory"
@@ -82,7 +83,9 @@ func NewServer(
 	healthMon *health.Monitor,
 ) *Server {
 	page := func(name string) *template.Template {
-		return template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/"+name))
+		return template.Must(template.New("base.html").
+			Funcs(template.FuncMap{"version": func() string { return buildinfo.Version }}).
+			ParseFS(templateFS, "templates/base.html", "templates/"+name))
 	}
 	s := &Server{
 		cfg:               cfg,
@@ -184,6 +187,7 @@ func (s *Server) handleFaviconSVG(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{
+		"version":   buildinfo.Version,
 		"qdrant":    s.health.Qdrant(),
 		"embedding": s.health.Embedding(),
 	})

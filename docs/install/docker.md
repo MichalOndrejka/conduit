@@ -42,6 +42,8 @@ docker compose -p conduit down
 
 ## Update
 
+Back up first and read the upgrade notes: [Versions and upgrading](upgrading.md).
+
 ```
 docker compose -f oci://docker.io/michalondrejka/conduit-compose:latest pull
 docker compose -f oci://docker.io/michalondrejka/conduit-compose:latest up -d

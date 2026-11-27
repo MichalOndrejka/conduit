@@ -76,8 +76,8 @@ func pipelineRequestSchema() map[string]any {
 			variant("tests", map[string]any{
 				"source_id": sourceID, "run_id": runID, "url": runURL,
 				"outcome": str("Optional: only these outcomes, comma-separated (Passed, Failed, NotExecuted, Inconclusive, …)"),
-				"name": str("Optional: only tests whose name or title contains this text (any case)"),
-				"page": num(fmt.Sprintf("Page of %d tests, starting at 1", testsPageSize)),
+				"name":    str("Optional: only tests whose name or title contains this text (any case)"),
+				"page":    num(fmt.Sprintf("Page of %d tests, starting at 1", testsPageSize)),
 			}),
 			variant("log", map[string]any{
 				"source_id": sourceID, "run_id": runID, "url": runURL,
