@@ -133,14 +133,17 @@ When a result names another item by its ID (a work item `#1234`, a commit SHA), 
 ### `experience_retrieve`
 
 ```
-experience_retrieve(query: str, top_k: int = 5) -> str
+experience_retrieve(query: str, page: int) -> str
 ```
 
-Recalls relevant past experience — guidance, preferences, known mistakes, past decisions — as a JSON `experience` array of strings. **Call this at the start of every new task.**
+Recalls relevant past experience — guidance, preferences, known mistakes, past decisions — as a JSON `experience` array of `{situation, guidance, score}` entries. **Call this at the start of every new task.**
+
+It pages like `semantic_search`: each call returns up to 5 of the most relevant entries, with `page` and `has_more`. Start with `page: 1` and call again with a higher page for the next batch.
 
 ```
-experience_retrieve("implementing authentication")
-→ { "experience": ["For this project, always use the NTLM auth path for on-premise TFS...", ...] }
+experience_retrieve("implementing authentication", page=1)
+→ { "experience": [{"situation": "authenticating against on-premise TFS", "guidance": "Always use the NTLM auth path...", "score": 0.82}, ...],
+    "page": 1, "has_more": false }
 ```
 
 ### `experience_remember`

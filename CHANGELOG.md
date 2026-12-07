@@ -36,6 +36,7 @@ are indented two spaces.
 
 ### Changed
 
+- `experience_retrieve` now pages like the search tools: it takes a required `page` instead of `top_k`, returns 5 entries per page with `page` and `has_more`, and says when you've paged past the last entry.
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
 
 ### Fixed

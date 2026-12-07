@@ -223,18 +223,59 @@ func TestRetrieveMapsPointsToExperienceHits(t *testing.T) {
 	defer embed.Close()
 
 	svc := NewService(newVectorStore(t, qdrant), newEmbeddingService(t, embed))
-	hits, err := svc.Retrieve(context.Background(), "what broke", 5)
+	hits, hasMore, err := svc.Retrieve(context.Background(), "what broke", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 1 {
-		t.Fatalf("hits = %+v, want 1", hits)
+	if len(hits) != 1 || hasMore {
+		t.Fatalf("hits = %+v hasMore=%v, want 1 hit and no further page", hits, hasMore)
 	}
 	if hits[0].Situation != "situation text" || hits[0].Guidance != "guidance text" {
 		t.Errorf("hit = %+v", hits[0])
 	}
 	if hits[0].Score != 0.877 {
 		t.Errorf("score = %v, want rounded to 0.877", hits[0].Score)
+	}
+}
+
+// Retrieve pages like rag.SearchService.Search: page N skips the first N-1
+// pages and asks for one lookahead point to tell whether a further page exists.
+func TestRetrievePagesWithLookahead(t *testing.T) {
+	var body map[string]any
+	qdrant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		points := make([]map[string]any, 0, rag.PageSize+1)
+		for i := 0; i <= rag.PageSize; i++ {
+			points = append(points, map[string]any{
+				"id": "e" + string(rune('a'+i)), "score": 0.5,
+				"payload": map[string]any{models.PayloadText: "s", models.PropKey("guidance"): "g"},
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": points}})
+	}))
+	defer qdrant.Close()
+	embed := embeddingServer(t, []float32{0.1, 0.2, 0.3}, false)
+	defer embed.Close()
+
+	svc := NewService(newVectorStore(t, qdrant), newEmbeddingService(t, embed))
+	hits, hasMore, err := svc.Retrieve(context.Background(), "q", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != rag.PageSize || !hasMore {
+		t.Errorf("got %d hits hasMore=%v, want %d and true", len(hits), hasMore, rag.PageSize)
+	}
+	if body["limit"] != float64(rag.PageSize+1) || body["offset"] != float64(2*rag.PageSize) {
+		t.Errorf("limit=%v offset=%v, want %d and %d", body["limit"], body["offset"], rag.PageSize+1, 2*rag.PageSize)
+	}
+
+	// A page below 1 is treated as page 1: no offset sent.
+	if _, _, err := svc.Retrieve(context.Background(), "q", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["offset"]; ok {
+		t.Errorf("offset = %v, want none for page 1", body["offset"])
 	}
 }
 
@@ -247,7 +288,7 @@ func TestRetrieveReturnsErrorWhenEmbedFails(t *testing.T) {
 	defer embed.Close()
 
 	svc := NewService(newVectorStore(t, qdrant), newEmbeddingService(t, embed))
-	if _, err := svc.Retrieve(context.Background(), "query", 5); err == nil {
+	if _, _, err := svc.Retrieve(context.Background(), "query", 1); err == nil {
 		t.Fatal("expected an error when embedding fails")
 	}
 }
@@ -262,7 +303,7 @@ func TestRetrieveReturnsErrorWhenSearchFails(t *testing.T) {
 	defer embed.Close()
 
 	svc := NewService(newVectorStore(t, qdrant), newEmbeddingService(t, embed))
-	if _, err := svc.Retrieve(context.Background(), "query", 5); err == nil {
+	if _, _, err := svc.Retrieve(context.Background(), "query", 1); err == nil {
 		t.Fatal("expected an error when search fails")
 	}
 }

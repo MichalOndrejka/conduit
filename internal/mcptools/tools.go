@@ -30,7 +30,7 @@ type chunkQuery interface {
 
 // semanticSearchRequest is request.mode == "semantic_search": today's ranked
 // vector search, returning up to a page's worth of the most relevant matches
-// per call (see pageSize in internal/rag/search.go).
+// per call (see rag.PageSize).
 type semanticSearchRequest struct {
 	Query   string
 	Page    int
@@ -337,32 +337,43 @@ func RegisterTools(s *server.MCPServer, search *rag.SearchService, mem *memory.S
 				"It recalls relevant past experience: guidance on how to handle similar situations, "+
 				"known mistakes and their fixes, user preferences, and decisions from previous sessions. "+
 				"Returns guidance strings that should be followed for the current task. "+
-				"Pass a query describing the current situation or task. "+
+				"Pass a query describing the current situation or task and page=1. Each call returns a page of the "+
+				"most relevant entries; call again with a higher page number for the next batch. "+
 				"Every time the user corrects you during the task, save the correction with experience_remember."),
 		mcp.WithString("query", mcp.Required(),
 			mcp.Description("Description of the current situation or task")),
-		mcp.WithNumber("top_k",
-			mcp.Description("Number of entries to return (default 5)")),
+		mcp.WithNumber("page", mcp.Required(),
+			mcp.Description("Which page of ranked entries to return, starting at 1 (the most relevant entries). "+
+				"Call again with a higher page number to see the next batch of entries if these aren't sufficient. Start with 1.")),
 	)
 	s.AddTool(retrieveTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		query, err := req.RequireString("query")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		topK := req.GetInt("top_k", 5)
-		results, err := mem.Retrieve(ctx, query, topK)
+		pageF, ok := req.GetArguments()["page"].(float64)
+		if !ok {
+			return mcp.NewToolResultError(`page is required`), nil
+		}
+		page := max(int(pageF), 1)
+		results, hasMore, err := mem.Retrieve(ctx, query, page)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if tc := stats.ToolCallFrom(ctx); tc != nil {
-			tc.Query, tc.Results, tc.Counted = query, len(results), true
+			tc.Query, tc.Page, tc.Results, tc.HasMore, tc.Counted = query, page, len(results), hasMore, true
 			for _, r := range results {
 				tc.Hits = append(tc.Hits, rag.Truncate(r.Situation, 200))
 			}
 		}
-		payload := map[string]any{"experience": results}
+		payload := map[string]any{"experience": results, "page": page, "has_more": hasMore}
 		if len(results) == 0 {
-			payload = map[string]any{"experience": []any{}, "note": "No relevant experience found."}
+			payload["experience"] = []any{}
+			if page == 1 {
+				payload["note"] = "No relevant experience found."
+			} else {
+				payload["note"] = fmt.Sprintf("No further entries beyond page %d — this was the last page.", page-1)
+			}
 		}
 		// Read with every task start, so the reminder is in context when a
 		// correction comes — the description alone is many turns back by then.

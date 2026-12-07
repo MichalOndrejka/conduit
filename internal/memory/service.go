@@ -74,17 +74,28 @@ type ExperienceHit struct {
 	Score     float64 `json:"score"`
 }
 
-// Retrieve does semantic search over situations; returns matching guidance entries.
-func (s *Service) Retrieve(ctx context.Context, query string, topK int) ([]ExperienceHit, error) {
+// Retrieve does semantic search over situations and returns up to
+// rag.PageSize matching guidance entries for page (1-based; values below 1
+// are treated as 1), paged the same way as rag.SearchService.Search.
+// hasMore reports whether a further page exists.
+func (s *Service) Retrieve(ctx context.Context, query string, page int) (results []ExperienceHit, hasMore bool, err error) {
+	if page < 1 {
+		page = 1
+	}
 	vector, err := s.embedding.Embed(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	points, err := s.store.Search(ctx, Collection, vector, topK, 0, nil, nil)
+	offset := (page - 1) * rag.PageSize
+	points, err := s.store.Search(ctx, Collection, vector, rag.PageSize+1, offset, nil, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	results := make([]ExperienceHit, 0, len(points))
+	hasMore = len(points) > rag.PageSize
+	if hasMore {
+		points = points[:rag.PageSize]
+	}
+	results = make([]ExperienceHit, 0, len(points))
 	for _, p := range points {
 		results = append(results, ExperienceHit{
 			Situation: payloadString(p.Payload, models.PayloadText),
@@ -92,7 +103,7 @@ func (s *Service) Retrieve(ctx context.Context, query string, topK int) ([]Exper
 			Score:     round3(p.Score),
 		})
 	}
-	return results, nil
+	return results, hasMore, nil
 }
 
 type Entry struct {

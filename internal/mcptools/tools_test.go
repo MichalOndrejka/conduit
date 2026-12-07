@@ -1058,7 +1058,7 @@ func TestRetrieveExperienceReturnsResults(t *testing.T) {
 	}}
 	s, ctx := setup(t, qd, nil)
 
-	result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "should I do X?"})
+	result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "should I do X?", "page": float64(1)})
 	if result.IsError {
 		t.Fatalf("unexpected error result: %s", resultText(t, result))
 	}
@@ -1082,7 +1082,7 @@ func TestRetrieveExperienceReturnsResults(t *testing.T) {
 func TestRetrieveExperienceNoResultsReturnsNote(t *testing.T) {
 	s, ctx := setup(t, &fakeQdrant{}, nil)
 
-	result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "brand new situation"})
+	result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "brand new situation", "page": float64(1)})
 	if result.IsError {
 		t.Fatalf("unexpected error result: %s", resultText(t, result))
 	}
@@ -1096,6 +1096,70 @@ func TestRetrieveExperienceNoResultsReturnsNote(t *testing.T) {
 	if payload.Note != "No relevant experience found." {
 		t.Errorf("Note = %q, want %q", payload.Note, "No relevant experience found.")
 	}
+}
+
+// experience_retrieve pages like the semantic_search mode of the search tools.
+func TestRetrieveExperiencePaging(t *testing.T) {
+	type resp struct {
+		Experience []any  `json:"experience"`
+		Page       int    `json:"page"`
+		HasMore    bool   `json:"has_more"`
+		Note       string `json:"note"`
+	}
+	call := func(t *testing.T, qd *fakeQdrant, args map[string]any) (resp, bool) {
+		t.Helper()
+		s, ctx := setup(t, qd, nil)
+		result := callTool(t, s, ctx, "experience_retrieve", args)
+		var p resp
+		if !result.IsError {
+			if err := json.Unmarshal([]byte(resultText(t, result)), &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p, result.IsError
+	}
+
+	t.Run("full page with a lookahead reports has_more", func(t *testing.T) {
+		points := make([]map[string]any, 0, 6)
+		for i := 1; i <= 6; i++ {
+			points = append(points, map[string]any{
+				"id": fmt.Sprintf("e%d", i), "score": 1.0 / float64(i),
+				"payload": map[string]any{"text": "s", "prop_guidance": "g"},
+			})
+		}
+		qd := &fakeQdrant{searchPoints: points}
+		p, isErr := call(t, qd, map[string]any{"query": "x", "page": float64(2)})
+		if isErr || len(p.Experience) != 5 || p.Page != 2 || !p.HasMore {
+			t.Errorf("got %+v (error %v), want 5 entries, page 2, has_more true", p, isErr)
+		}
+		qd.mu.Lock()
+		body := qd.lastSearchBody
+		qd.mu.Unlock()
+		if body["limit"] != float64(6) || body["offset"] != float64(5) {
+			t.Errorf("limit=%v offset=%v, want 6 and 5", body["limit"], body["offset"])
+		}
+	})
+
+	t.Run("paging past the last entry returns the exhausted-page note", func(t *testing.T) {
+		p, isErr := call(t, &fakeQdrant{}, map[string]any{"query": "x", "page": float64(3)})
+		want := "No further entries beyond page 2 — this was the last page."
+		if isErr || len(p.Experience) != 0 || p.HasMore || p.Note != want {
+			t.Errorf("got %+v (error %v), want no entries and note %q", p, isErr, want)
+		}
+	})
+
+	t.Run("page below 1 is treated as 1", func(t *testing.T) {
+		p, isErr := call(t, &fakeQdrant{}, map[string]any{"query": "x", "page": float64(0)})
+		if isErr || p.Page != 1 || p.Note != "No relevant experience found." {
+			t.Errorf("got %+v (error %v), want page 1 with the no-experience note", p, isErr)
+		}
+	})
+
+	t.Run("missing page is an error", func(t *testing.T) {
+		if _, isErr := call(t, &fakeQdrant{}, map[string]any{"query": "x"}); !isErr {
+			t.Error("want an error result when page is missing")
+		}
+	})
 }
 
 func TestRememberToolStoresAndReturnsEntryID(t *testing.T) {
@@ -1244,7 +1308,7 @@ func TestRetrieveExperienceRemindsToRememberCorrections(t *testing.T) {
 		"no hits": {},
 	} {
 		s, ctx := setup(t, qd, nil)
-		result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "q"})
+		result := callTool(t, s, ctx, "experience_retrieve", map[string]any{"query": "q", "page": float64(1)})
 		var payload struct {
 			Remember string `json:"remember"`
 		}

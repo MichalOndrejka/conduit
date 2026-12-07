@@ -340,7 +340,7 @@ func TestPatternSearchNoMatchReturnsEmpty(t *testing.T) {
 
 func TestPatternSearchPaginatesAcrossMatches(t *testing.T) {
 	// 7 matches ("FooBar match 1".."FooBar match 7") interleaved with
-	// irrelevant points: page 1 (pageSize 5) should return matches 1-5 with
+	// irrelevant points: page 1 (PageSize 5) should return matches 1-5 with
 	// hasMore=true, page 2 should return the remaining matches 6-7 with
 	// hasMore=false.
 	srv := httptest.NewServer(withRetrieve(func(w http.ResponseWriter, r *http.Request) {
@@ -365,8 +365,8 @@ func TestPatternSearchPaginatesAcrossMatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasMore || len(results) != pageSize {
-		t.Fatalf("page 1 = %+v hasMore=%v, want %d matches with hasMore=true", results, hasMore, pageSize)
+	if !hasMore || len(results) != PageSize {
+		t.Fatalf("page 1 = %+v hasMore=%v, want %d matches with hasMore=true", results, hasMore, PageSize)
 	}
 	for i, r := range results {
 		if want := fmt.Sprintf("FooBar match %d", i+1); r.Text != want {
@@ -382,7 +382,7 @@ func TestPatternSearchPaginatesAcrossMatches(t *testing.T) {
 		t.Fatalf("page 2 = %+v hasMore=%v, want 2 matches with hasMore=false", results, hasMore)
 	}
 	for i, r := range results {
-		if want := fmt.Sprintf("FooBar match %d", pageSize+i+1); r.Text != want {
+		if want := fmt.Sprintf("FooBar match %d", PageSize+i+1); r.Text != want {
 			t.Errorf("page 2 result %d = %q, want %q", i, r.Text, want)
 		}
 	}

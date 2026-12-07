@@ -35,13 +35,13 @@ func (s *SearchService) SetConfig(cfg *config.AppConfig) { s.cfg = cfg }
 // config.AppConfig.PatternScanLimit; the default without a config).
 func (s *SearchService) PatternScanLimit() int { return s.cfg.PatternScanLimit() }
 
-// pageSize is the number of matches Search and PatternSearch return per
-// page. 5 balances giving the caller enough of the ranked list to actually
+// PageSize is the number of matches Search, PatternSearch and the
+// experience_retrieve tool (memory.Service.Retrieve) return per page. 5 balances giving the caller enough of the ranked list to actually
 // notice a lower-ranked match (rather than treating page 1's top hit as the
 // whole answer) against the response staying a manageable size — at the
 // default ~2000-char chunk size that's roughly 2500 tokens per call.
 // Callers page to the next batch with a higher page number.
-const pageSize = 5
+const PageSize = 5
 
 // excludedSourceIDs lists the disabled sources to keep out of results,
 // shared by Search and PatternSearch.
@@ -59,7 +59,7 @@ func (s *SearchService) excludedSourceIDs() []string {
 	return excludeSourceIDs
 }
 
-// Search returns up to pageSize ranked matches for page (1-based; values
+// Search returns up to PageSize ranked matches for page (1-based; values
 // below 1 are treated as 1). hasMore reports whether a further page exists.
 func (s *SearchService) Search(
 	ctx context.Context, collection, query string, page int, must []FieldCondition,
@@ -71,14 +71,14 @@ func (s *SearchService) Search(
 	if err != nil {
 		return nil, false, err
 	}
-	offset := (page - 1) * pageSize
-	points, err := s.store.Search(ctx, collection, vector, pageSize+1, offset, must, s.excludedSourceIDs())
+	offset := (page - 1) * PageSize
+	points, err := s.store.Search(ctx, collection, vector, PageSize+1, offset, must, s.excludedSourceIDs())
 	if err != nil {
 		return nil, false, err
 	}
-	hasMore = len(points) > pageSize
+	hasMore = len(points) > PageSize
 	if hasMore {
-		points = points[:pageSize]
+		points = points[:PageSize]
 	}
 	results = make([]models.SearchResult, 0, len(points))
 	for _, p := range points {
@@ -122,7 +122,7 @@ const patternScrollBatch = 1000
 // PatternSearch scans a collection's chunk text for matches against match —
 // a literal-substring or regex predicate built by the caller — rather than
 // running a semantic/embedding search. Like Search, it returns up to
-// pageSize matches per page (1-based; values below 1 are treated as 1) and
+// PageSize matches per page (1-based; values below 1 are treated as 1) and
 // hasMore reports whether a further match exists.
 //
 // The scan reads only each chunk's text, in batches of patternScrollBatch;
@@ -139,7 +139,7 @@ func (s *SearchService) PatternSearch(
 		page = 1
 	}
 	filter := buildFilter(must, s.excludedSourceIDs())
-	need := page*pageSize + 1
+	need := page*PageSize + 1
 
 	var matchIDs []string
 	var offset json.RawMessage
@@ -171,12 +171,12 @@ func (s *SearchService) PatternSearch(
 		offset = next
 	}
 
-	hasMore = len(matchIDs) > page*pageSize
-	start := (page - 1) * pageSize
+	hasMore = len(matchIDs) > page*PageSize
+	start := (page - 1) * PageSize
 	if start >= len(matchIDs) {
 		return []models.SearchResult{}, false, truncated, nil
 	}
-	pageIDs := matchIDs[start:min(page*pageSize, len(matchIDs))]
+	pageIDs := matchIDs[start:min(page*PageSize, len(matchIDs))]
 	points, err := s.store.Retrieve(ctx, collection, pageIDs)
 	if err != nil {
 		return nil, false, false, err

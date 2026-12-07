@@ -137,7 +137,7 @@ func TestSearchPagesReportHasMoreAndDropTheExtraProbe(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		gotLimit, gotOffset = body["limit"].(float64), body["offset"]
 		pts := []any{}
-		for i := 0; i < pageSize+1; i++ {
+		for i := 0; i < PageSize+1; i++ {
 			pts = append(pts, map[string]any{"id": i, "score": 1.0, "payload": map[string]any{"text": "t"}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": pts}})
@@ -155,7 +155,7 @@ func TestSearchPagesReportHasMoreAndDropTheExtraProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != pageSize || !hasMore || gotLimit != pageSize+1 || gotOffset != float64(2*pageSize) {
+	if len(results) != PageSize || !hasMore || gotLimit != PageSize+1 || gotOffset != float64(2*PageSize) {
 		t.Errorf("%d results, hasMore %v, limit %v, offset %v", len(results), hasMore, gotLimit, gotOffset)
 	}
 }
