@@ -103,8 +103,10 @@ jobs:
             ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}
             ${{ env.IMAGE }}:pr-${{ env.PR }}
           push: true
+          # Read-only: a workflow_run job may not write the Actions cache
+          # ("cache write denied: token has no writable scopes"), and that
+          # error fails the push. CI's Docker job writes the cache instead.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Image reports its version
         if: steps.pr.outputs.open == 'true'
@@ -123,6 +125,12 @@ jobs:
           sed -i "s|image: $IMAGE:latest|image: $IMAGE:$tag|" docker-compose.yml
           grep -q "image: $IMAGE:$tag" docker-compose.yml || {
             echo "::error::could not pin the image in docker-compose.yml"; exit 1; }
+          # Without build, publish leaves the image alone. With it, publish
+          # pushes the runner's local copy (amd64 only, pulled by the version
+          # check) over the multi-arch tag pushed above.
+          sed -i '/^    build: \.$/d' docker-compose.yml
+          ! grep -q '^    build:' docker-compose.yml || {
+            echo "::error::could not drop build from docker-compose.yml"; exit 1; }
           docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:$tag"
           docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:pr-$PR"
 
