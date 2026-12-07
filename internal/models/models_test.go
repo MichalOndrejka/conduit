@@ -36,3 +36,36 @@ func TestPropKeyPrefixesWithProp(t *testing.T) {
 		t.Errorf("PropKey(%q) = %q, want %q", "", got, PropPrefix)
 	}
 }
+
+func TestIsLiveTypeOnlyForPipelineRunsAndPullRequests(t *testing.T) {
+	for typ, want := range map[string]bool{
+		SourcePipelineRun: true, SourcePullRequest: true,
+		SourceBacklog: false, SourceCodeRepo: false, SourceGitCommits: false, "": false,
+	} {
+		if got := IsLiveType(typ); got != want {
+			t.Errorf("IsLiveType(%q) = %v, want %v", typ, got, want)
+		}
+	}
+}
+
+func TestStatsProviderDefaultsToAzureDevOps(t *testing.T) {
+	for _, tc := range []struct {
+		cfg  map[string]string
+		want string
+	}{
+		{nil, "azure-devops"},
+		{map[string]string{"Provider": "api"}, "azure-devops"},
+		{map[string]string{"Provider": "github"}, "github"},
+	} {
+		s := &SourceDefinition{Config: tc.cfg}
+		if got := s.StatsProvider(); got != tc.want {
+			t.Errorf("StatsProvider() with %v = %q, want %q", tc.cfg, got, tc.want)
+		}
+	}
+}
+
+func TestSortKeyPrefixesWithSortPrefix(t *testing.T) {
+	if got := SortKey("date"); got != "s_date" {
+		t.Errorf("SortKey = %q", got)
+	}
+}

@@ -31,7 +31,33 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: go test
-        run: go test -race ./...
+        run: go test -race -coverprofile=cover.out ./...
+      # Statement coverage of all packages must be at least 90%. Startup
+      # wiring (cmd/conduit) and test helpers are left out of the total.
+      # Go's statement coverage tracks every if/else/case body, but not each
+      # condition of a && b.
+      - name: Coverage ≥ 90%
+        env:
+          MIN: '90'
+          EXCLUDE: '^github.com/MichalOndrejka/conduit/(cmd/conduit|internal/rag/ragtest|internal/buildinfo)/'
+        run: |
+          grep -vE "$EXCLUDE" cover.out > cover.gate.out
+          go tool cover -func=cover.gate.out > cover.txt
+          total=$(awk '/^total:/ { sub("%", "", $NF); print $NF }' cover.txt)
+          {
+            echo "### Coverage: $total% (minimum $MIN%)"
+            echo
+            echo '| Package | Coverage |'
+            echo '|---|---|'
+            awk -F'[: ,]+' 'NR > 1 {
+                p = $1; sub(/\/[^\/]*$/, "", p); sub(/^github.com\/MichalOndrejka\/conduit\//, "", p)
+                k = $1 ":" $2; if (k in seen) next; seen[k] = 1
+                t[p] += $(NF-1); if ($NF > 0) c[p] += $(NF-1)
+              } END { for (p in t) printf "| %s | %.1f%% |\n", p, 100 * c[p] / t[p] }' cover.gate.out | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+          awk -v t="$total" -v min="$MIN" 'BEGIN { exit !(t + 0 >= min + 0) }' || {
+            echo "::error::statement coverage is $total%, below the $MIN% minimum"; exit 1; }
+          echo "Statement coverage: $total%"
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: CHANGELOG.md structure

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -168,5 +170,79 @@ func TestReconcileDropFailureKeepsOldStateForRetry(t *testing.T) {
 	}
 	if s := status(t, st); s != "needs-reindex" {
 		t.Errorf("status = %q, want needs-reindex even when the drop failed", s)
+	}
+}
+
+func TestLoadReportsUnreadableAndCorruptState(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := Load(dir); err == nil || ok || !strings.Contains(err.Error(), fileName) {
+		t.Errorf("corrupt file: ok=%v err=%v", ok, err)
+	}
+	// A directory in place of the file fails with something other than "not exist".
+	dir2 := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir2, fileName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := Load(dir2); err == nil || ok {
+		t.Errorf("directory in place of file: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestSaveFailsWhenDataDirIsMissing(t *testing.T) {
+	if err := Save(filepath.Join(t.TempDir(), "missing"), ec("a", 768)); err == nil {
+		t.Error("expected an error saving into a missing folder")
+	}
+}
+
+func TestSaveThenLoadIgnoresBaseURL(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, ec("a", 768)); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := Load(dir)
+	if err != nil || !ok || got != (State{Model: "a", Dimensions: 768}) {
+		t.Errorf("Load = %+v, %v, %v", got, ok, err)
+	}
+}
+
+func TestReconcileFailsOnCorruptRecordedStateWithoutDropping(t *testing.T) {
+	dataDir, qd, vectors, st := setup(t)
+	if err := os.WriteFile(filepath.Join(dataDir, fileName), []byte("garbage"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, _, err := Reconcile(context.Background(), dataDir, ec("a", 768), vectors, st)
+	if err == nil || changed {
+		t.Fatalf("changed=%v err=%v, want an error and no drop", changed, err)
+	}
+	if _, ok := qd.size(models.CollectionBacklog); !ok {
+		t.Error("collections were dropped on an unreadable state file")
+	}
+	if s := status(t, st); s != "completed" {
+		t.Errorf("status = %q, want untouched", s)
+	}
+}
+
+func TestReconcileFirstRunReportsSaveFailure(t *testing.T) {
+	_, _, vectors, st := setup(t)
+	changed, _, err := Reconcile(context.Background(), filepath.Join(t.TempDir(), "missing"), ec("a", 768), vectors, st)
+	if err == nil || changed {
+		t.Errorf("changed=%v err=%v", changed, err)
+	}
+}
+
+func TestReconcileDimensionChangeRecreatesCollectionsAtNewSize(t *testing.T) {
+	dataDir, qd, vectors, st := setup(t)
+	if err := Save(dataDir, ec("a", 768)); err != nil {
+		t.Fatal(err)
+	}
+	changed, prev, err := Reconcile(context.Background(), dataDir, ec("a", 1024), vectors, st)
+	if err != nil || !changed || prev.Dimensions != 768 {
+		t.Fatalf("changed=%v prev=%+v err=%v", changed, prev, err)
+	}
+	if n, ok := qd.size(models.CollectionBacklog); !ok || n != 1024 {
+		t.Errorf("backlog size = %d (exists %v), want 1024", n, ok)
 	}
 }

@@ -40,6 +40,9 @@ Desktop.ini
 # Test results
 TestResults/
 coverage/
+cover.out
+cover.gate.out
+cover.txt
 
 # Playwright MCP browser snapshots and screenshots
 .playwright-mcp/

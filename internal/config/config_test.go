@@ -391,3 +391,50 @@ func TestPatternScanLimitDefaultsSettingAndEnv(t *testing.T) {
 		t.Error("a nil config must give the default")
 	}
 }
+
+func TestInContainerEnvOverridesMarkerFiles(t *testing.T) {
+	for _, tc := range []struct {
+		val  string
+		want bool
+	}{{"1", true}, {"true", true}, {"0", false}, {"false", false}, {"banana", false}} {
+		t.Setenv("CONDUIT_IN_CONTAINER", tc.val)
+		if got := InContainer(); got != tc.want {
+			t.Errorf("CONDUIT_IN_CONTAINER=%q: InContainer() = %v, want %v", tc.val, got, tc.want)
+		}
+	}
+}
+
+func TestDataDirFallsBackToCurrentFolderWithoutUserConfigDir(t *testing.T) {
+	t.Setenv("CONDUIT_DATA_DIR", "")
+	t.Setenv("CONDUIT_IN_CONTAINER", "0")
+	// os.UserConfigDir reads these per platform; with all unset it fails.
+	t.Setenv("APPDATA", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	if got := dataDir(); got != "." {
+		t.Errorf("dataDir() = %q, want \".\"", got)
+	}
+}
+
+func TestSaveFailsWhenConfigFolderIsMissing(t *testing.T) {
+	t.Setenv("CONDUIT_CONFIG", filepath.Join(t.TempDir(), "missing", "config.json"))
+	if err := Save(&AppConfig{}); err == nil {
+		t.Error("expected an error saving into a missing folder")
+	}
+}
+
+func TestSaveFailsWhenConfigPathIsADirectory(t *testing.T) {
+	// The rename over a directory fails and so does the in-place fallback.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONDUIT_CONFIG", path)
+	if err := Save(&AppConfig{}); err == nil {
+		t.Error("expected an error")
+	}
+	if _, err := os.Stat(path + ".tmp"); err == nil {
+		t.Error("temp file left behind")
+	}
+}
