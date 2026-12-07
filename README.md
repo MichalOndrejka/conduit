@@ -45,3 +45,4 @@ source, and **Sync**. Then point your MCP client at it:
 ## License
 
 MIT
+<!-- Temporary test of the preview workflow; do not merge. -->
