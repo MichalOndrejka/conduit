@@ -64,15 +64,15 @@ test before merging. Once CI passes on the PR, the
 
 | Tag | What |
 |---|---|
-| `michalondrejka/conduit:pr-N-<sha>` | The image for that commit (amd64 + arm64), reporting version `X.Y.Z-pr.N+<sha>`, where `X.Y.Z` is the patch after the latest release |
-| `michalondrejka/conduit:pr-N` | The PR's newest preview image |
-| `michalondrejka/conduit-compose:pr-N-<sha>`, `:pr-N` | The compose file with the image pinned to `pr-N-<sha>` |
+| `michalondrejka/conduit:X.Y.Z-<sha>` | The image for the PR's newest commit (amd64 + arm64), reporting the same `X.Y.Z-<sha>` as its version. `X.Y.Z` is the latest release (`0.0.0` before the first one), `<sha>` the commit's short hash, e.g. `1.2.0-84757e6` |
+| `michalondrejka/conduit-compose:X.Y.Z-<sha>` | The compose file with the image pinned to that tag |
 
 It comments on the PR with the commands to run the preview. Either it replaces
 the installed stack (same data), or it runs next to it with
-`-p conduit-prN` and its own port and data. When the PR is merged or closed,
-all its `pr-N*` tags are deleted. `:latest` and the release tags are never
-touched.
+`-p conduit-prN` and its own port and data. Each new push to the PR gets a
+new tag, and the PR's older preview tags are then deleted, so Docker Hub only
+holds the newest preview of each PR. When the PR is merged or closed, that one
+is deleted too. `:latest` and the release tags are never touched.
 
 Workflow-run triggers use `main`'s copy of `preview.yml`, so a change to it
 takes effect only once it is merged.
@@ -86,10 +86,10 @@ runners:
    this` on it.
 2. Claude implements it on a `claude/…` branch (following `CLAUDE.md`), pushes
    the branch and comments with a link for opening the PR.
-3. Open the PR. CI runs, then the preview workflow publishes `conduit:pr-N`
-   and comments with how to run it.
+3. Open the PR. CI runs, then the preview workflow publishes a preview
+   image (`conduit:X.Y.Z-<sha>`) and comments with how to run it.
 4. Test the preview. To have Claude change something, comment `@claude …` on
-   the PR. Each push produces a new preview.
+   the PR. Each push produces a new preview and deletes the previous one.
 5. Merge. The preview tags are deleted.
 
 One-time setup:

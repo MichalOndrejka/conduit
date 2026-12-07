@@ -56,9 +56,10 @@ once the CI checks pass: **Go**, **Stylesheet up to date** and
   `https://github.com/MichalOndrejka/conduit/compare/main...<branch>?expand=1`
 - In the PR description, say what changed, why, and how it was tested.
 - Once CI passes on the PR, `.github/workflows/preview.yml` publishes a
-  preview image `michalondrejka/conduit:pr-N` and comments on the PR with how
-  to run it. The user tests that preview before merging. Its tags are deleted
-  when the PR closes. See "Preview builds" in `docs/releasing.md`.
+  preview image `michalondrejka/conduit:X.Y.Z-<sha>` (latest release plus
+  the commit) and comments on the PR with how to run it. The user tests that
+  preview before merging. A newer push replaces it, and it is deleted when the
+  PR closes. See "Preview builds" in `docs/releasing.md`.
 - Never merge a PR, never force-push `main`, and never try to get around
   the ruleset. The user merges.
 
