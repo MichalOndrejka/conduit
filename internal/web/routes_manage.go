@@ -24,6 +24,7 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/secrets"
 	"github.com/MichalOndrejka/conduit/internal/sourcemgmt"
 	"github.com/MichalOndrejka/conduit/internal/sources"
+	"github.com/MichalOndrejka/conduit/internal/usermsg"
 )
 
 // adoRepoNamePattern extracts the repo name from a legacy AdoResource preset
@@ -249,7 +250,7 @@ func (s *Server) handleSourcePreview(w http.ResponseWriter, r *http.Request) {
 
 	source, err := sources.New(src, s.secrets)
 	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		s.writeJSONError(w, err, usermsg.Source)
 		return
 	}
 
@@ -257,7 +258,7 @@ func (s *Server) handleSourcePreview(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	docs, err := source.FetchDocuments(ctx, nil)
 	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		s.writeJSONError(w, err, usermsg.Source)
 		return
 	}
 
@@ -310,7 +311,7 @@ func (s *Server) handleAdoWorkItemTypes(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	types, err := sources.AdoWorkItemTypes(ctx, src, s.secrets)
 	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		s.writeJSONError(w, err, usermsg.Source)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "types": types})
@@ -325,7 +326,7 @@ func (s *Server) handleGitHubIssueTypes(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	types, available, err := sources.GitHubIssueTypes(ctx, src, s.secrets)
 	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		s.writeJSONError(w, err, usermsg.Source)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "types": types, "available": available})
@@ -350,7 +351,7 @@ func (s *Server) writeRepoRefs(w http.ResponseWriter, r *http.Request,
 	defer cancel()
 	refs, err := list(ctx, src, s.secrets)
 	if err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		s.writeJSONError(w, err, usermsg.Source)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "default": refs.DefaultBranch, "branches": refs.Branches, "tags": refs.Tags})

@@ -85,7 +85,7 @@ func defaults() AppConfig {
 			Model:          "nomic-embed-text-v2-moe",
 			BaseURL:        "http://" + host + ":11434/v1",
 			Dimensions:     768,
-			MaxInputTokens: 8192,
+			MaxInputTokens: 512,
 			Concurrency:    4,
 		},
 		Qdrant:   QdrantConfig{URL: "http://" + host + ":6333"},

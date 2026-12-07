@@ -84,7 +84,10 @@ func NewServer(
 ) *Server {
 	page := func(name string) *template.Template {
 		return template.Must(template.New("base.html").
-			Funcs(template.FuncMap{"version": func() string { return buildinfo.Version }}).
+			Funcs(template.FuncMap{
+				"version":       func() string { return buildinfo.Version },
+				"syncErrorHint": func(syncErr, phase *string) string { return syncErrorHint(cfg, syncErr, phase) },
+			}).
 			ParseFS(templateFS, "templates/base.html", "templates/"+name))
 	}
 	s := &Server{

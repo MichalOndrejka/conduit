@@ -76,6 +76,30 @@ func TestClampsToEmbeddingLimit(t *testing.T) {
 	}
 }
 
+// Lowering Max input tokens on the Settings page shrinks the chunks of the
+// next sync without a restart, so Embed never has to cut a chunk short.
+func TestChunkSizeFollowsALiveMaxInputTokensChange(t *testing.T) {
+	cfg := &config.AppConfig{}
+	cfg.Chunking.MaxChunkSize = 2000
+	cfg.Chunking.Overlap = 10
+	cfg.Embedding.MaxInputTokens = 8192
+	c := NewTextChunker(cfg)
+	if got := c.maxSize(); got != 2000 {
+		t.Fatalf("maxSize under the limit = %d, want 2000", got)
+	}
+
+	cfg.Embedding.MaxInputTokens = 512 // 1024 chars
+	for _, ch := range c.Chunk(strings.Repeat("y", 5000)) {
+		if len(ch.Text) > 1024 {
+			t.Fatalf("chunk of %d chars after lowering the limit, want ≤ 1024", len(ch.Text))
+		}
+	}
+	c.maxSize() // the same limit again: no second warning
+	if c.warnedLimit != 1024 {
+		t.Errorf("warnedLimit = %d, want 1024", c.warnedLimit)
+	}
+}
+
 func TestChunkIndicesAreSequential(t *testing.T) {
 	chunks := chunkerWith(100, 10).Chunk(strings.Repeat("Word after word. ", 100))
 	for i, c := range chunks {
