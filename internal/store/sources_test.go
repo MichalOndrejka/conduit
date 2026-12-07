@@ -505,3 +505,133 @@ func TestLoadConvertsRenamedWorkItemType(t *testing.T) {
 		t.Errorf("source = %+v, want an unsynced backlog source", src)
 	}
 }
+
+// ── Modify ──────────────────────────────────────────────────────────────────
+
+func TestModifyChangesStoredSourceAndNotifiesListener(t *testing.T) {
+	s, _ := newStore(t)
+	mustSave(t, s, models.SourceDefinition{ID: "s1", Name: "Old", Type: models.SourceBacklog})
+	var changed []string
+	s.OnChange(func(id string) { changed = append(changed, id) })
+
+	ok, err := s.Modify("s1", func(src *models.SourceDefinition) { src.Name = "New" })
+	if err != nil || !ok {
+		t.Fatalf("Modify = %v, %v", ok, err)
+	}
+	got, _ := s.Get("s1")
+	if got.Name != "New" {
+		t.Errorf("Name = %q, want New", got.Name)
+	}
+	if len(changed) != 1 || changed[0] != "s1" {
+		t.Errorf("OnChange calls = %v", changed)
+	}
+}
+
+func TestModifyMissingSourceStoresNothing(t *testing.T) {
+	s, path := newStore(t)
+	called := false
+	ok, err := s.Modify("ghost", func(*models.SourceDefinition) { called = true })
+	if err != nil || ok || called {
+		t.Fatalf("ok=%v err=%v called=%v, want false, nil, false", ok, err, called)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("Modify of a missing source created the file")
+	}
+}
+
+// ── Failing file I/O ────────────────────────────────────────────────────────
+
+// brokenReadStore is a store whose file path is a directory, so reading
+// fails with an error other than "not exist".
+func brokenReadStore(t *testing.T) *SourceConfigStore {
+	t.Helper()
+	return NewSourceConfigStore(t.TempDir())
+}
+
+func TestReadErrorsPropagateFromEveryOperation(t *testing.T) {
+	ops := map[string]func(s *SourceConfigStore) error{
+		"ListAll": func(s *SourceConfigStore) error { _, err := s.ListAll(); return err },
+		"Get":     func(s *SourceConfigStore) error { _, err := s.Get("x"); return err },
+		"Save":    func(s *SourceConfigStore) error { return s.Save(models.SourceDefinition{ID: "x"}) },
+		"Modify": func(s *SourceConfigStore) error {
+			_, err := s.Modify("x", func(*models.SourceDefinition) {})
+			return err
+		},
+		"Delete":             func(s *SourceConfigStore) error { return s.Delete("x") },
+		"RenameCredential":   func(s *SourceConfigStore) error { return s.RenameCredentialReferences("a", "b") },
+		"ReconcileStaleSync": func(s *SourceConfigStore) error { return s.ReconcileStaleSync() },
+		"ResetAllSyncStatus": func(s *SourceConfigStore) error { return s.ResetAllSyncStatus("idle") },
+		"ExportStripped":     func(s *SourceConfigStore) error { _, err := s.ExportStripped(); return err },
+	}
+	for name, op := range ops {
+		t.Run(name, func(t *testing.T) {
+			if err := op(brokenReadStore(t)); err == nil {
+				t.Error("expected the read error")
+			}
+		})
+	}
+}
+
+func TestWriteFailureIsReportedAndLeavesCacheUnchanged(t *testing.T) {
+	// The folder of the sources file does not exist, so nothing can be written.
+	s := NewSourceConfigStore(filepath.Join(t.TempDir(), "missing", "sources.json"))
+	called := false
+	s.OnChange(func(string) { called = true })
+	if err := s.Save(models.SourceDefinition{ID: "s1"}); err == nil {
+		t.Fatal("expected a write error")
+	}
+	if called {
+		t.Error("OnChange fired for a failed write")
+	}
+	if got, _ := s.ListAll(); len(got) != 0 {
+		t.Errorf("failed Save is visible: %+v", got)
+	}
+}
+
+func TestReadSkipsEntriesThatCannotBeParsed(t *testing.T) {
+	s, path := newStore(t)
+	data := `[{"id":"ok","type":"backlog","name":"Fine"}, {"id":123,"name":"bad id type"}, 7]`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "ok" || got[0].Config == nil {
+		t.Errorf("ListAll = %+v, want only the parseable source with a non-nil Config", got)
+	}
+}
+
+func TestReconcileStaleSyncLeavesFileUntouchedWhenNothingIsStale(t *testing.T) {
+	s, path := newStore(t)
+	mustSave(t, s, models.SourceDefinition{ID: "s1", SyncStatus: "completed"})
+	before, _ := os.Stat(path)
+	var fired bool
+	s.OnChange(func(string) { fired = true })
+	if err := s.ReconcileStaleSync(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	if fired || !before.ModTime().Equal(after.ModTime()) {
+		t.Error("ReconcileStaleSync wrote although no source was stuck")
+	}
+}
+
+func TestDeleteReportsWriteFailure(t *testing.T) {
+	s, path := newStore(t)
+	mustSave(t, s, models.SourceDefinition{ID: "s1"})
+	// Turn the file into a directory: the rename of the temp file over it fails.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete("s1"); err == nil {
+		t.Error("expected a write error")
+	}
+	if got, _ := s.Get("s1"); got == nil {
+		t.Error("source vanished from the cache although the file write failed")
+	}
+}

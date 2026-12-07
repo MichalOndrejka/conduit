@@ -41,6 +41,10 @@ once the CI checks pass: **Go**, **Stylesheet up to date** and
   go run ./cmd/changelog check
   ```
 
+- CI fails below **90% statement coverage**, leaving out `cmd/conduit` and
+  test helpers. New or changed code comes with tests. Check the total with the
+  coverage commands in `docs/releasing.md` ("While developing").
+
 ### Committing and opening the PR
 
 - Commit only when the user asks. "Commit" means commit on the current

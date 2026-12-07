@@ -34,6 +34,18 @@ The version is stamped into the binary at build time
 
 ## While developing
 
+CI requires at least **90% statement coverage** across all packages, not
+counting `cmd/conduit` (startup wiring) and test helpers. The run summary
+lists coverage per package. To check locally:
+
+```
+go test -coverprofile=cover.out ./...
+grep -vE '^github.com/MichalOndrejka/conduit/(cmd/conduit|internal/rag/ragtest|internal/buildinfo|internal/eval)/' cover.out > cover.gate.out
+go tool cover -func=cover.gate.out | tail -1
+```
+
+(`internal/eval` exists only locally, so it is left out here too.)
+
 Every user-visible change adds an entry to `## [Unreleased]` in
 `CHANGELOG.md`, under the one heading it belongs to. The headings, their
 order and their meaning are in the comment at the top of the file;

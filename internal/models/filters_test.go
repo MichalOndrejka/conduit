@@ -3,6 +3,7 @@ package models
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestFilterValuesHierarchicalFieldsStoreAncestors(t *testing.T) {
@@ -108,5 +109,32 @@ func TestVersionFilterDropsRefPrefixes(t *testing.T) {
 	}
 	if got := NormalizeFilterValue(FilterVersion, "refs/tags/v1.0"); got != "v1.0" {
 		t.Errorf("tag = %q, want v1.0", got)
+	}
+}
+
+func TestFilterKeyPrefixesField(t *testing.T) {
+	if got := FilterKey("state"); got != "f_state" {
+		t.Errorf("FilterKey = %q", got)
+	}
+	if FilterDateKey != FilterKey("date") {
+		t.Errorf("FilterDateKey = %q", FilterDateKey)
+	}
+}
+
+func TestDocumentFiltersCloneIsIndependent(t *testing.T) {
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	orig := DocumentFilters{Date: when, Fields: map[string][]string{"state": {"open"}}}
+	c := orig.Clone()
+	c.Fields["state"][0] = "closed"
+	c.Fields["state"] = append(c.Fields["state"], "extra")
+	c.Fields["new"] = []string{"x"}
+	if orig.Fields["state"][0] != "open" || len(orig.Fields["state"]) != 1 || len(orig.Fields) != 1 {
+		t.Errorf("mutating the clone changed the original: %+v", orig)
+	}
+	if !c.Date.Equal(when) {
+		t.Errorf("Date = %v, want %v", c.Date, when)
+	}
+	if empty := (DocumentFilters{}).Clone(); empty.Fields == nil {
+		t.Error("clone of empty filters has a nil map; Add would panic")
 	}
 }

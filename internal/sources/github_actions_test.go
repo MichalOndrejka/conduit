@@ -184,3 +184,125 @@ func TestGitHubPipelineGetAndLog(t *testing.T) {
 		t.Errorf("expired log = %q, %v", text, err)
 	}
 }
+
+// A run's artifacts are listed with their size and expiry; an expired one has
+// no download link. Without an earlier run on the branch there are no changes,
+// and the run says so.
+func TestGitHubPipelineGetArtifactsAndNoEarlierRun(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.handleJSON("/actions/runs/31", map[string]any{"id": 31, "name": "CI", "run_number": 3, "workflow_id": 77, "path": ".github/workflows/ci.yml",
+		"status": "completed", "conclusion": "failure", "head_branch": "dev", "head_sha": "s1", "created_at": "2026-10-02T10:00:00Z"})
+	f.handleJSON("/actions/runs/31/jobs", map[string]any{"jobs": []any{
+		map[string]any{"id": 301, "name": "build", "conclusion": "timed_out", "html_url": "https://gh/job/301"},
+		map[string]any{"id": 302, "name": "lint", "conclusion": "failure"},
+	}})
+	f.handleJSON("/check-runs/301/annotations", []any{map[string]any{"path": ".github", "annotation_level": "failure", "message": " timed out "}})
+	f.handleJSON("/check-runs/302/annotations", []any{})
+	f.handleJSON("/actions/workflows/77/runs", map[string]any{"workflow_runs": []any{}})
+	f.handleJSON("/actions/runs/31/artifacts", map[string]any{"artifacts": []any{
+		map[string]any{"id": 1, "name": "report", "size_in_bytes": 2048, "expires_at": "2026-12-01"},
+		map[string]any{"id": 2, "name": "old", "expired": true},
+	}})
+	run, _, err := f.pipeline(t, nil).Get(context.Background(), 31)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.PipelineFile != ".github/workflows/ci.yml" || len(run.FailedSteps) != 2 || run.FailedSteps[0].WebURL != "https://gh/job/301" ||
+		run.FailedSteps[1].WebURL != f.srv.URL+"/acme/app/actions/runs/31/job/302" {
+		t.Errorf("failed steps %+v file %q", run.FailedSteps, run.PipelineFile)
+	}
+	if len(run.Issues) != 1 || run.Issues[0] != "[failure] build: timed out" {
+		t.Errorf("issues %v", run.Issues)
+	}
+	if len(run.Notes) != 1 || !strings.Contains(run.Notes[0], "no earlier run of this workflow on dev") {
+		t.Errorf("notes %v", run.Notes)
+	}
+	if len(run.Artifacts) != 2 || !strings.HasSuffix(run.Artifacts[0].URL, "/actions/runs/31/artifacts/1") ||
+		!strings.Contains(run.Artifacts[0].Note, "expires 2026-12-01") || run.Artifacts[1].URL != "" || !strings.Contains(run.Artifacts[1].Note, "expired") {
+		t.Errorf("artifacts %+v", run.Artifacts)
+	}
+}
+
+func TestGitHubPipelineChangesEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	base := map[string]any{"id": 41, "workflow_id": 77, "status": "completed", "conclusion": "success",
+		"head_branch": "main", "head_sha": "new", "created_at": "2026-10-02T10:00:00Z"}
+	setup := func(prev []any) *fakeGitHub {
+		f := newFakeGitHub(t)
+		f.handleJSON("/actions/runs/41", base)
+		f.handleJSON("/actions/runs/41/jobs", map[string]any{"jobs": []any{}})
+		f.handleJSON("/actions/workflows/77/runs", map[string]any{"workflow_runs": prev})
+		return f
+	}
+
+	// The previous run built the same commit: nothing changed, nothing to say.
+	f := setup([]any{map[string]any{"id": 40, "head_sha": "new"}})
+	run, _, err := f.pipeline(t, nil).Get(ctx, 41)
+	if err != nil || len(run.Changes) != 0 || len(run.Notes) != 0 {
+		t.Errorf("same commit: %+v %v", run, err)
+	}
+
+	// A comparison that lists fewer commits than it says it has is an error.
+	f = setup([]any{map[string]any{"id": 40, "head_sha": "old"}})
+	f.handleJSON("/compare/old...new", map[string]any{"total_commits": 3, "commits": []any{}})
+	if _, _, err := f.pipeline(t, nil).Get(ctx, 41); err == nil {
+		t.Error("an incomplete comparison should fail")
+	}
+
+	// No comparison served.
+	f = setup([]any{map[string]any{"id": 40, "head_sha": "old"}})
+	if _, _, err := f.pipeline(t, nil).Get(ctx, 41); err == nil || !strings.Contains(err.Error(), "comparing old...new") {
+		t.Errorf("got %v", err)
+	}
+
+	// No previous-run listing, annotations or jobs.
+	f = newFakeGitHub(t)
+	f.handleJSON("/actions/runs/41", base)
+	p := f.pipeline(t, nil)
+	if _, _, err := p.Get(ctx, 41); err == nil {
+		t.Error("missing jobs should fail")
+	}
+	f.handleJSON("/actions/runs/41/jobs", map[string]any{"jobs": []any{map[string]any{"id": 1, "name": "j", "conclusion": "failure"}}})
+	if _, _, err := p.Get(ctx, 41); err == nil || !strings.Contains(err.Error(), "annotations of job") {
+		t.Errorf("annotations: got %v", err)
+	}
+	f.handleJSON("/check-runs/1/annotations", []any{})
+	if _, _, err := p.Get(ctx, 41); err == nil || !strings.Contains(err.Error(), "previous run") {
+		t.Errorf("previous run: got %v", err)
+	}
+}
+
+func TestGitHubPipelineFailuresAndFilters(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHub(t)
+	p := f.pipeline(t, nil)
+	if _, _, err := p.Pipelines(ctx); err == nil || !strings.Contains(err.Error(), "reading workflow") {
+		t.Errorf("pipelines: got %v", err)
+	}
+	if _, err := p.List(ctx, PipelineRunFilter{}); err == nil || !strings.Contains(err.Error(), "listing runs of workflow") {
+		t.Errorf("list: got %v", err)
+	}
+	if _, _, err := p.Get(ctx, 99); err == nil {
+		t.Error("get of an unknown run: want an error")
+	}
+	if _, _, err := p.Steps(ctx, 99); err == nil {
+		t.Error("steps of an unknown run: want an error")
+	}
+
+	// Status and result both given: the result goes to GitHub, the status
+	// narrows what comes back; actor and event are passed through.
+	f.HandleFunc("/api/v3/repos/acme/app/actions/workflows/ci.yml/runs", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("status") != "success" || q.Get("actor") != "jane" {
+			t.Errorf("query %v", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []any{
+			map[string]any{"id": 1, "status": "completed", "conclusion": "success"},
+			map[string]any{"id": 2, "status": "in_progress"},
+		}})
+	})
+	runs, err := p.List(ctx, PipelineRunFilter{Result: "success", Status: "completed", RequestedFor: "jane"})
+	if err != nil || len(runs) != 1 || runs[0].ID != 1 {
+		t.Errorf("runs %+v %v", runs, err)
+	}
+}

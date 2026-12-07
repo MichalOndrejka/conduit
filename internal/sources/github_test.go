@@ -510,3 +510,21 @@ func TestGitHubIssueTypesUnavailable(t *testing.T) {
 		t.Errorf("types = %v, available = %v, err = %v; want none, unavailable, no error", types, available, err)
 	}
 }
+
+// A repository the server doesn't know fails every kind of fetch with an
+// error instead of an empty result.
+func TestGitHubFetchFailsWhenTheRepositoryIsUnreadable(t *testing.T) {
+	for _, typ := range []string{models.SourceCodeRepo, models.SourceGitCommits, models.SourceBacklog} {
+		f := newFakeGitHub(t)
+		g := f.source(t, typ, map[string]string{"FetchMode": "workitems"})
+		if docs, err := g.FetchDocuments(context.Background(), nil); err == nil {
+			t.Errorf("%s: got %d documents and no error", typ, len(docs))
+		}
+	}
+	if _, err := newGitHubSource(&models.SourceDefinition{Config: map[string]string{"GitHubOwner": "acme"}}, fakeSecrets{}); err == nil {
+		t.Error("a source without a repository should not be created")
+	}
+	if _, err := newGitHubSource(&models.SourceDefinition{Config: map[string]string{"GitHubUrl": "ftp://x", "GitHubOwner": "a", "GitHubRepo": "b"}}, fakeSecrets{}); err == nil {
+		t.Error("a bad server URL should not be accepted")
+	}
+}

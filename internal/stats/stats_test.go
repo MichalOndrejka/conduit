@@ -331,3 +331,266 @@ func TestResetClearsMemoryAndFile(t *testing.T) {
 		t.Errorf("events after reset = %+v", ev)
 	}
 }
+
+func TestSearchRatesDivideByFirstPages(t *testing.T) {
+	s := SearchStats{FirstPages: 4, Empty: 1, NextPages: 6, RetrieveChunk: 2}
+	if s.EmptyRate() != 0.25 || s.NextPageRate() != 1.5 || s.RetrieveChunkRate() != 0.5 {
+		t.Errorf("rates = %v %v %v", s.EmptyRate(), s.NextPageRate(), s.RetrieveChunkRate())
+	}
+	var none SearchStats
+	if none.EmptyRate() != 0 || none.NextPageRate() != 0 || none.RetrieveChunkRate() != 0 {
+		t.Error("rates with no first pages must be 0, not NaN or Inf")
+	}
+}
+
+func TestResultTextPicksFirstTextAndTruncates(t *testing.T) {
+	if got := resultText(&mcp.CallToolResult{}); got != "error" {
+		t.Errorf("no content = %q, want \"error\"", got)
+	}
+	if got := resultText(&mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Type: "text", Text: "bad input"}}}); got != "bad input" {
+		t.Errorf("got %q", got)
+	}
+	long := strings.Repeat("x", 800)
+	if got := resultText(&mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Type: "text", Text: long}}}); len(got) != 500 {
+		t.Errorf("long text length = %d, want 500", len(got))
+	}
+	img := mcp.ImageContent{Type: "image", Data: "d", MIMEType: "image/png"}
+	if got := resultText(&mcp.CallToolResult{Content: []mcp.Content{img, mcp.TextContent{Type: "text", Text: "after image"}}}); got != "after image" {
+		t.Errorf("got %q, want the first text content", got)
+	}
+}
+
+func TestNilRecorderLifecycleCallsAreNoOps(t *testing.T) {
+	var r *Recorder
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := r.Reset(); err != nil {
+		t.Error(err)
+	}
+	if !r.Started().IsZero() {
+		t.Error("nil recorder has a start time")
+	}
+	if r.Events() != nil {
+		t.Error("nil recorder has events")
+	}
+	if r.firstEmbedding() {
+		t.Error("nil recorder reported a first embedding")
+	}
+}
+
+func TestInMemoryRecorderResetAndClose(t *testing.T) {
+	r := New()
+	r.RecordTool(&ToolCall{Name: "t"})
+	before := r.Started()
+	if err := r.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Events()) != 0 {
+		t.Error("events survived Reset")
+	}
+	if r.Started().Before(before) {
+		t.Error("Reset moved the start backwards")
+	}
+	if err := r.Close(); err != nil {
+		t.Errorf("Close of an in-memory recorder: %v", err)
+	}
+}
+
+func TestFirstEmbeddingIsTrueOnlyOnce(t *testing.T) {
+	r := New()
+	if !r.firstEmbedding() || r.firstEmbedding() {
+		t.Error("want true then false")
+	}
+}
+
+func TestOpenFailsWhenPathIsUnreadable(t *testing.T) {
+	// A directory where the file should be: reading fails with something
+	// other than "not exist".
+	if _, err := Open(t.TempDir(), time.Hour); err == nil {
+		t.Error("expected an error opening a directory as the stats file")
+	}
+	// A missing parent folder: the rewrite can't create the file.
+	if _, err := Open(filepath.Join(t.TempDir(), "no", "such", FileName), time.Hour); err == nil {
+		t.Error("expected an error when the stats file can't be created")
+	}
+}
+
+func TestOpenSkipsEventsWithoutToolOrSyncAndSortsByTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	now := time.Now().UTC()
+	later, _ := json.Marshal(Event{Time: now.Add(-time.Minute), Type: "tool", Tool: &ToolCall{Name: "later"}})
+	earlier, _ := json.Marshal(Event{Time: now.Add(-time.Hour), Type: "sync", Sync: &SyncRun{SourceID: "s"}})
+	empty, _ := json.Marshal(Event{Time: now, Type: "tool"})
+	os.WriteFile(path, []byte(string(later)+"\n\n"+string(empty)+"\n"+string(earlier)+"\n"), 0o644)
+	r, err := Open(path, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	evs := r.Events()
+	if len(evs) != 2 || evs[0].Sync == nil || evs[1].Tool == nil || evs[1].Tool.Name != "later" {
+		t.Fatalf("events = %+v", evs)
+	}
+	if !r.Started().Equal(evs[0].Time) {
+		t.Errorf("started = %v, want %v", r.Started(), evs[0].Time)
+	}
+}
+
+func TestRecordingAfterCloseKeepsEventsInMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	r, err := Open(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Errorf("second Close: %v", err)
+	}
+	r.RecordTool(&ToolCall{Name: "a"})
+	r.RecordTool(&ToolCall{Name: "b"}) // the failure is logged once, then the flag is set
+	if n := len(r.Events()); n != 2 {
+		t.Errorf("events = %d, want 2 kept in memory", n)
+	}
+	if !r.writeErr {
+		t.Error("write failure not remembered")
+	}
+	// A successful write clears the flag again.
+	r.logWrite(nil)
+	if r.writeErr {
+		t.Error("flag not cleared by a successful write")
+	}
+	data, _ := os.ReadFile(path)
+	if len(data) != 0 {
+		t.Errorf("file written after Close: %s", data)
+	}
+}
+
+func TestAddPrunesExpiredEventsAboutOncePerHour(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	r, err := Open(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.add(Event{Time: time.Now().UTC().Add(-3 * time.Hour), Type: "tool", Tool: &ToolCall{Name: "stale"}})
+	r.pruned = time.Now().Add(-2 * time.Hour) // as if the last prune was long ago
+	r.add(Event{Type: "tool", Tool: &ToolCall{Name: "fresh"}})
+	evs := r.Events()
+	if len(evs) != 1 || evs[0].Tool.Name != "fresh" {
+		t.Fatalf("events = %+v, want only fresh", evs)
+	}
+	if !r.Started().Equal(evs[0].Time) {
+		t.Error("started not moved to the oldest kept event")
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "stale") || !strings.Contains(string(data), "fresh") {
+		t.Errorf("file after prune:\n%s", data)
+	}
+}
+
+func TestAddWithinTheHourDoesNotPrune(t *testing.T) {
+	r, err := Open(filepath.Join(t.TempDir(), FileName), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.add(Event{Time: time.Now().UTC().Add(-3 * time.Hour), Type: "tool", Tool: &ToolCall{Name: "stale"}})
+	r.add(Event{Type: "tool", Tool: &ToolCall{Name: "fresh"}})
+	if n := len(r.Events()); n != 2 {
+		t.Errorf("events = %d, want 2 (pruning is hourly)", n)
+	}
+}
+
+func TestSummarizeExperienceRemembersAndTopHits(t *testing.T) {
+	var events []Event
+	events = append(events, ev(1, &ToolCall{Name: "experience_remember"}, nil))
+	events = append(events, ev(2, &ToolCall{Name: "experience_remember", Error: "boom"}, nil))
+	events = append(events, ev(3, &ToolCall{Name: "experience_retrieve", Counted: true, Results: 0, Error: "x"}, nil))
+	// 17 situations, "b" hit more often than the rest, ties sorted by name.
+	for i := 0; i < 17; i++ {
+		events = append(events, ev(10, &ToolCall{Name: "experience_retrieve", Counted: true, Results: 1, Hits: []string{string(rune('c' + i))}}, nil))
+	}
+	events = append(events, ev(11, &ToolCall{Name: "experience_retrieve", Counted: true, Results: 2, Hits: []string{"b", "a"}}, nil))
+	events = append(events, ev(12, &ToolCall{Name: "experience_retrieve", Counted: true, Results: 1, Hits: []string{"b"}}, nil))
+	d := Summarize(events)
+	if d.Experience.Remembers != 1 {
+		t.Errorf("remembers = %d, want only the successful one", d.Experience.Remembers)
+	}
+	if d.Experience.EmptyRetrieves != 0 {
+		t.Errorf("empty retrieves = %d; an errored retrieve is not empty", d.Experience.EmptyRetrieves)
+	}
+	top := d.Experience.Top
+	if len(top) != 15 {
+		t.Fatalf("top = %d entries, want capped at 15", len(top))
+	}
+	if top[0].Situation != "b" || top[0].Count != 2 || top[1].Situation != "a" || top[2].Situation != "c" {
+		t.Errorf("top = %+v", top[:3])
+	}
+}
+
+func TestSummarizeCapsEmptySearchesNewestFirstAndRanksFilters(t *testing.T) {
+	var events []Event
+	for i := 0; i < maxEmptySearches+5; i++ {
+		e := ev(0, search("search_code", "q"+strings.Repeat("x", i), 1, 0, 10, nil), nil)
+		e.Time = e.Time.Add(time.Duration(i) * time.Second)
+		events = append(events, e)
+	}
+	d := Summarize(events)
+	if len(d.EmptySearches) != maxEmptySearches {
+		t.Fatalf("empty searches = %d, want %d", len(d.EmptySearches), maxEmptySearches)
+	}
+	if !d.EmptySearches[0].Time.After(d.EmptySearches[1].Time) {
+		t.Error("empty searches not newest first")
+	}
+
+	f := func(tool, field, v string, results int) Event {
+		return ev(1, search(tool, "q", 1, results, 5, map[string][]string{field: {v}}), nil)
+	}
+	d = Summarize([]Event{
+		f("search_code", "lang", "go", 1),
+		f("search_code", "lang", "go", 1),
+		f("search_code", "lang", "go", 1),
+		f("search_code", "lang", "py", 0), // 100% empty: ranks first
+		f("search_backlog", "state", "open", 1),
+		f("search_backlog", "state", "open", 1),
+		f("search_backlog", "state", "closed", 1), // same rate and fewer uses than "open", sorts after it
+		f("search_backlog", "area", "closed", 1),  // same uses as state=closed: name order decides
+		// Errored searches are not counted as empty.
+		ev(2, &ToolCall{Name: "search_code", Mode: "semantic_search", Counted: true, Page: 1, Error: "e", Filters: map[string][]string{"lang": {"rs"}}}, nil),
+	})
+	var order []string
+	for _, r := range d.Filters {
+		order = append(order, r.Field+"="+r.Value)
+	}
+	want := []string{"lang=py", "lang=go", "state=open", "area=closed", "state=closed", "lang=rs"}
+	// Tied rows (0 empty) are ordered by uses, then by tool+field+value.
+	got := strings.Join(order, ",")
+	if order[0] != want[0] {
+		t.Fatalf("filters = %s, want the all-empty row first", got)
+	}
+	if d.Filters[len(d.Filters)-1].Empty != 0 {
+		t.Errorf("filters = %s", got)
+	}
+	for _, r := range d.Filters {
+		if r.Value == "rs" && r.Empty != 0 {
+			t.Error("errored search counted as empty")
+		}
+	}
+	var open, closedArea, closedState = -1, -1, -1
+	for i, r := range d.Filters {
+		switch r.Field + "=" + r.Value {
+		case "state=open":
+			open = i
+		case "area=closed":
+			closedArea = i
+		case "state=closed":
+			closedState = i
+		}
+	}
+	if !(open < closedArea && closedArea < closedState) {
+		t.Errorf("filters = %s: want uses desc, then tool/field/value", got)
+	}
+}
