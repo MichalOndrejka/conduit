@@ -16,7 +16,8 @@ The version is stamped into the binary at build time
 ## One-time setup
 
 1. Docker Hub → Account settings → Personal access tokens → create one with
-   **Read & Write** scope.
+   **Read, Write & Delete** scope. Delete is needed because the preview
+   workflow removes a PR's preview tags when the PR closes.
 2. Add it and your Docker Hub user name as repository secrets:
 
    ```
@@ -26,9 +27,10 @@ The version is stamped into the binary at build time
 
    (`gh secret set DOCKERHUB_TOKEN` prompts for the value; or GitHub →
    Settings → Secrets and variables → Actions.)
-3. Optional: GitHub → Settings → Rules → add a ruleset for `main` that
-   requires the **CI** checks to pass, and one for tags `v*` that only you can
-   create.
+3. GitHub → Settings → Rules: a ruleset for `main` that blocks direct pushes
+   and requires a pull request with the **CI** checks passing (Go, Stylesheet
+   up to date, Docker image builds). Optionally add one for tags `v*` that
+   only you can create.
 
 ## While developing
 
@@ -42,23 +44,73 @@ upgrade: a re-sync or re-embed (an `indexFormat` bump, a new chunk layout),
 a renamed or removed MCP tool or filter, a renamed setting, an env var that
 changed.
 
+## Preview builds
+
+Every pull request from a branch of this repository gets a preview build to
+test before merging. Once CI passes on the PR, the
+[preview workflow](../.github/workflows/preview.yml) publishes:
+
+| Tag | What |
+|---|---|
+| `michalondrejka/conduit:pr-N-<sha>` | The image for that commit (amd64 + arm64), reporting version `X.Y.Z-pr.N+<sha>`, where `X.Y.Z` is the patch after the latest release |
+| `michalondrejka/conduit:pr-N` | The PR's newest preview image |
+| `michalondrejka/conduit-compose:pr-N-<sha>`, `:pr-N` | The compose file with the image pinned to `pr-N-<sha>` |
+
+It comments on the PR with the commands to run the preview. Either it replaces
+the installed stack (same data), or it runs next to it with
+`-p conduit-prN` and its own port and data. When the PR is merged or closed,
+all its `pr-N*` tags are deleted. `:latest` and the release tags are never
+touched.
+
+Workflow-run triggers use `main`'s copy of `preview.yml`, so a change to it
+takes effect only once it is merged.
+
+## From an issue to a preview with Claude
+
+[`claude.yml`](../.github/workflows/claude.yml) runs Claude Code on GitHub's
+runners:
+
+1. Write an issue and mention `@claude` in it, or comment `@claude implement
+   this` on it.
+2. Claude implements it on a `claude/…` branch (following `CLAUDE.md`), pushes
+   the branch and comments with a link for opening the PR.
+3. Open the PR. CI runs, then the preview workflow publishes `conduit:pr-N`
+   and comments with how to run it.
+4. Test the preview. To have Claude change something, comment `@claude …` on
+   the PR. Each push produces a new preview.
+5. Merge. The preview tags are deleted.
+
+One-time setup:
+
+1. Install the Claude GitHub App on this repository:
+   <https://github.com/apps/claude>. Its token is used for Claude's pushes, so
+   CI and the preview run on them.
+2. On your PC, run `claude setup-token` and save the token as the repository
+   secret `CLAUDE_CODE_OAUTH_TOKEN`. Claude's usage counts against your
+   Claude subscription.
+
 ## Cutting a release
 
 1. Pick the version: while on `0.x`, bump the minor for anything breaking or
    notable and the patch for fixes only. From `1.0.0` on, breaking changes to
    the MCP tools, the export file or the data folder need a major bump.
 2. Run the local checks the CI can't: the synthetic eval.
-3. Move `[Unreleased]` to the new version, dated today, and commit:
+3. `main` only accepts pull requests. On a branch, move `[Unreleased]` to the
+   new version (dated today), then commit, push and open a PR:
 
    ```
+   git switch -c release/1.2.0
    go run ./cmd/changelog release 1.2.0
    git commit -am "Release 1.2.0"
-   git push
+   git push -u origin release/1.2.0
    ```
 
-4. Once CI on that commit is green, tag it and push the tag:
+4. Once CI is green and the PR is merged, tag the merged commit on `main`
+   and push the tag:
 
    ```
+   git switch main
+   git pull --ff-only
    git tag -a v1.2.0 -m "Conduit 1.2.0"
    git push origin v1.2.0
    ```

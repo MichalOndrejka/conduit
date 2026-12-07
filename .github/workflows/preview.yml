@@ -1,0 +1,219 @@
+# Preview builds for pull requests (see docs/releasing.md).
+#
+# After CI passes on a PR from this repository, this workflow publishes
+#   michalondrejka/conduit:pr-N-<sha> and :pr-N (amd64 + arm64)
+#   michalondrejka/conduit-compose:pr-N-<sha> and :pr-N (image pinned to pr-N-<sha>)
+# and comments on the PR with how to run it. :pr-N always points at the PR's
+# newest commit. When the PR is merged or closed, those tags are deleted.
+# Releases (:latest, :X.Y.Z) are never touched.
+#
+# The workflow_run trigger always uses main's copy of this file, so changes to
+# it take effect only once they are merged.
+#
+# Needs repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN. The token
+# must have Read, Write & Delete scope, because the cleanup job deletes tags.
+name: Preview
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+# One run per PR at a time: a newer push, or closing the PR, cancels a
+# preview build still in progress.
+concurrency:
+  group: preview-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: michalondrejka/conduit
+  COMPOSE_ARTIFACT: michalondrejka/conduit-compose
+  MARKER: '<!-- conduit-preview -->'
+
+jobs:
+  publish:
+    name: Publish preview
+    # CI passed for a pull request whose branch is in this repository
+    # (secrets are not used for forks).
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: PR is still open
+        id: pr
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state)
+          echo "open=$([ "$state" = open ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          [ "$state" = open ] || echo "PR #$PR is $state; no preview."
+
+      - uses: actions/checkout@v4
+        if: steps.pr.outputs.open == 'true'
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+
+      # Version: the patch after the latest release tag in the PR's history,
+      # marked as a prerelease of this PR, e.g. 1.2.1-pr.12+a1b2c3d. It sorts
+      # below the real 1.2.1.
+      - name: Version and tags
+        id: v
+        if: steps.pr.outputs.open == 'true'
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || echo v0.0.0)
+          IFS=. read -r major minor patch <<< "${last#v}"
+          patch=${patch%%[!0-9]*}
+          short=${SHA:0:7}
+          {
+            echo "version=$major.$minor.$((patch + 1))-pr.$PR+$short"
+            echo "tag=pr-$PR-$short"
+            echo "short=$short"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.pr.outputs.open == 'true'
+      - uses: docker/login-action@v3
+        if: steps.pr.outputs.open == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        if: steps.pr.outputs.open == 'true'
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}
+            ${{ env.IMAGE }}:pr-${{ env.PR }}
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image reports its version
+        if: steps.pr.outputs.open == 'true'
+        run: |
+          got=$(docker run --rm "$IMAGE:${{ steps.v.outputs.tag }}" version)
+          [ "$got" = "${{ steps.v.outputs.version }}" ] || {
+            echo "::error::image reports version '$got'"; exit 1; }
+
+      - uses: docker/setup-compose-action@v1
+        if: steps.pr.outputs.open == 'true'
+
+      - name: Publish compose artifact
+        if: steps.pr.outputs.open == 'true'
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          sed -i "s|image: $IMAGE:latest|image: $IMAGE:$tag|" docker-compose.yml
+          grep -q "image: $IMAGE:$tag" docker-compose.yml || {
+            echo "::error::could not pin the image in docker-compose.yml"; exit 1; }
+          docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:$tag"
+          docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:pr-$PR"
+
+      - name: Comment on the PR
+        if: steps.pr.outputs.open == 'true'
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          cat > body.md <<EOF
+          $MARKER
+          ### Preview build
+
+          \`${{ steps.v.outputs.version }}\`, built from ${{ steps.v.outputs.short }} after CI passed.
+
+          Replace the installed Conduit with this build (same data volume; back up first, see docs/install/upgrading.md):
+
+          \`\`\`sh
+          docker compose -f oci://docker.io/$COMPOSE_ARTIFACT:$tag up -d
+          \`\`\`
+
+          Or run it next to the installed one, with its own data, on port 8001:
+
+          \`\`\`sh
+          CONDUIT_PORT=8001 docker compose -p conduit-pr$PR -f oci://docker.io/$COMPOSE_ARTIFACT:$tag up -d
+          \`\`\`
+
+          Image: \`$IMAGE:$tag\`. \`:pr-$PR\` always points at this PR's newest preview. All of this PR's preview tags are deleted when it is merged or closed.
+          EOF
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@body.md > /dev/null
+          fi
+
+  cleanup:
+    name: Delete preview tags
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Delete pr-N and pr-N-* tags on Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          token=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{identifier: $u, secret: $p}' |
+            curl -fsS -X POST https://hub.docker.com/v2/auth/token -H 'Content-Type: application/json' -d @- |
+            jq -r .access_token)
+          [ -n "$token" ] && [ "$token" != null ] || { echo "::error::Docker Hub login failed"; exit 1; }
+
+          # Prints this PR's tags in a repository: exactly pr-N, or pr-N-<sha>
+          # (so pr-12 never matches pr-123). A repository that does not exist yet
+          # has no tags.
+          list_tags() {
+            local url="https://hub.docker.com/v2/repositories/$1/tags/?page_size=100&name=pr-$PR"
+            while [ -n "$url" ] && [ "$url" != null ]; do
+              code=$(curl -sS -o page.json -w '%{http_code}' -H "Authorization: Bearer $token" "$url")
+              [ "$code" = 404 ] && return 0
+              [ "$code" = 200 ] || { echo "::error::listing $1 tags: HTTP $code" >&2; cat page.json >&2; return 1; }
+              jq -r --arg t "pr-$PR" '.results[].name | select(. == $t or startswith($t + "-"))' page.json
+              url=$(jq -r .next page.json)
+            done
+          }
+
+          failed=0
+          for repo in "$IMAGE" "$COMPOSE_ARTIFACT"; do
+            tags=$(list_tags "$repo")
+            for tag in $tags; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+                -H "Authorization: Bearer $token" "https://hub.docker.com/v2/repositories/$repo/tags/$tag/")
+              case $code in
+                2??|404) echo "Deleted $repo:$tag" ;;
+                *) echo "::error::deleting $repo:$tag: HTTP $code (does the token have Delete scope?)"; failed=1 ;;
+              esac
+            done
+            [ -n "$tags" ] || echo "No preview tags in $repo"
+          done
+          exit $failed
+
+      - name: Mark the PR comment
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n1)
+          [ -n "$id" ] || exit 0
+          printf '%s\n### Preview build\n\nThis PR is closed and its preview tags have been deleted from Docker Hub.\n' "$MARKER" > body.md
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md > /dev/null
