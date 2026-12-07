@@ -219,6 +219,7 @@ type sourceStatus struct {
 	SyncStatus     string               `json:"sync_status"`
 	SyncError      *string              `json:"sync_error,omitempty"`
 	SyncErrorPhase *string              `json:"sync_error_phase,omitempty"`
+	SyncErrorHint  string               `json:"sync_error_hint,omitempty"` // friendly SyncError, "" when unknown
 	LastSyncedAt   *time.Time           `json:"last_synced_at,omitempty"`
 	Paused         bool                 `json:"paused"`
 	Progress       *models.SyncProgress `json:"progress,omitempty"`
@@ -242,6 +243,7 @@ func (s *Server) statusSnapshot(wait time.Duration) ([]sourceStatus, error) {
 			ID: src.ID, Name: src.Name,
 			SyncStatus: src.SyncStatus, SyncError: src.SyncError, SyncErrorPhase: src.SyncErrorPhase,
 			LastSyncedAt: src.LastSyncedAt, Live: models.IsLiveType(src.Type),
+			SyncErrorHint: s.syncErrorHint(src.SyncError, src.SyncErrorPhase),
 		}
 		if s.sync != nil {
 			st.Paused = s.sync.Control().IsPaused(src.ID)

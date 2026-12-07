@@ -60,7 +60,7 @@
         </div>
         {{/* One line, cut off with "…": a long message (URLs, paths) must not
              widen or heighten the card. The full text is the tooltip. */}}
-        <div data-error title="{{template "sync-error" .}}" class="truncate text-xs text-red-300 bg-red-950/40 border border-red-900 rounded-lg px-2.5 py-1.5 mt-2 {{if not .SyncError}}hidden{{end}}">{{template "sync-error" .}}</div>
+        <div data-error title="{{template "sync-error-title" .}}" class="truncate text-xs text-red-300 bg-red-950/40 border border-red-900 rounded-lg px-2.5 py-1.5 mt-2 {{if not .SyncError}}hidden{{end}}">{{template "sync-error" .}}</div>
       </div>
       <div class="flex gap-1.5">
         <button onclick="syncCtl('{{.ID}}','pause')" data-pause class="hidden text-xs rounded-lg border border-slate-700 px-3 py-1.5 hover:bg-slate-800">Pause</button>
@@ -196,8 +196,10 @@ function applyStatus(list) {
     }
     const errBox = card.querySelector('[data-error]');
     if (s.sync_error) {
-      errBox.textContent = 'Sync failed' + (s.sync_error_phase ? ' during ' + s.sync_error_phase : '') + ': ' + s.sync_error;
-      errBox.title = errBox.textContent;
+      errBox.textContent = 'Sync failed' + (s.sync_error_phase ? ' during ' + s.sync_error_phase : '') + ': ' + (s.sync_error_hint || s.sync_error);
+      errBox.title = errBox.textContent + (s.sync_error_hint ? '
+
+Details: ' + s.sync_error : '');
       errBox.classList.remove('hidden');
     } else {
       errBox.classList.add('hidden');
@@ -251,4 +253,8 @@ window.addEventListener('pagehide', () => statusEvents.close());
 {{end}}
 {{end}}
 
-{{define "sync-error"}}{{if .SyncError}}Sync failed{{if .SyncErrorPhase}} during {{.SyncErrorPhase}}{{end}}: {{.SyncError}}{{end}}{{end}}
+{{define "sync-error"}}{{if .SyncError}}Sync failed{{if .SyncErrorPhase}} during {{.SyncErrorPhase}}{{end}}: {{or (syncErrorHint .SyncError .SyncErrorPhase) .SyncError}}{{end}}{{end}}
+{{/* The tooltip: the whole friendly message, then the raw error it explains. */}}
+{{define "sync-error-title"}}{{template "sync-error" .}}{{if and .SyncError (syncErrorHint .SyncError .SyncErrorPhase)}}
+
+Details: {{.SyncError}}{{end}}{{end}}

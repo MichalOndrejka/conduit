@@ -21,7 +21,7 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
     "model": "nomic-embed-text-v2-moe",
     "base_url": "http://localhost:11434/v1",
     "dimensions": 768,
-    "max_input_tokens": 8192,
+    "max_input_tokens": 512,
     "concurrency": 4
   },
   "qdrant": {
@@ -86,7 +86,7 @@ Vector dimensions. **Must match the model exactly.** Changing this drops all exi
 
 ### `max_input_tokens`
 
-Context window of your embedding model in tokens. Default `8192` (matches `nomic-embed-text-v2-moe`; `text-embedding-3-small`/`-large` use `8191`). Check your model's card for the correct value. The app converts this to a character limit using a conservative 2 chars/token estimate, so chunks are never sent to the model in excess of its context window. Override with `EMBEDDING_MAX_INPUT_TOKENS`.
+Context window of your embedding model in tokens. Default `512` (matches `nomic-embed-text-v2-moe`; `nomic-embed-text` v1 takes `8192`, `text-embedding-3-small`/`-large` take `8191`). Check your model's card for the correct value. The app converts this to a character limit using a conservative 2 chars/token estimate, so chunks are never sent to the model in excess of its context window. Override with `EMBEDDING_MAX_INPUT_TOKENS`.
 
 ---
 

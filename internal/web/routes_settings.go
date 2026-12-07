@@ -26,6 +26,7 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/embedstate"
 	"github.com/MichalOndrejka/conduit/internal/models"
 	"github.com/MichalOndrejka/conduit/internal/rag"
+	"github.com/MichalOndrejka/conduit/internal/usermsg"
 )
 
 // preprocSourceTypes drives the per-source-type toggles in the preprocessing
@@ -168,7 +169,7 @@ func (s *Server) handleSettingsVerify(w http.ResponseWriter, r *http.Request) {
 		svc := rag.NewEmbeddingService(tmp)
 		vec, err := svc.Embed(ctx, "connection test")
 		if err != nil {
-			writeVerify(w, false, err.Error())
+			s.writeVerifyError(w, err, usermsg.Embedding)
 			return
 		}
 		writeVerify(w, true, fmt.Sprintf("OK — model returned %d-dim vector", len(vec)))
@@ -179,7 +180,7 @@ func (s *Server) handleSettingsVerify(w http.ResponseWriter, r *http.Request) {
 		}}
 		cols, err := rag.NewVectorStore(tmp).ListCollections(ctx)
 		if err != nil {
-			writeVerify(w, false, err.Error())
+			s.writeVerifyError(w, err, usermsg.VectorStore)
 			return
 		}
 		writeVerify(w, true, fmt.Sprintf("Connected — %d collection(s)", len(cols)))
@@ -187,7 +188,7 @@ func (s *Server) handleSettingsVerify(w http.ResponseWriter, r *http.Request) {
 		tmp := &config.AppConfig{Preprocessing: preprocessingFromForm(r)}
 		msg, err := rag.NewDocumentPreprocessor(tmp).Verify(ctx)
 		if err != nil {
-			writeVerify(w, false, err.Error())
+			s.writeVerifyError(w, err, usermsg.Preprocessing)
 			return
 		}
 		writeVerify(w, true, msg)
@@ -258,7 +259,7 @@ func embeddingFromForm(r *http.Request) config.EmbeddingConfig {
 		Model:          r.FormValue("model"),
 		BaseURL:        r.FormValue("base_url"),
 		Dimensions:     atoiOr(r.FormValue("dimensions"), 768),
-		MaxInputTokens: atoiOr(r.FormValue("max_input_tokens"), 8192),
+		MaxInputTokens: atoiOr(r.FormValue("max_input_tokens"), 512),
 	}
 }
 
@@ -283,6 +284,12 @@ func sourceTypesFromForm(r *http.Request) map[string]bool {
 
 func writeVerify(w http.ResponseWriter, ok bool, msg string) {
 	writeJSON(w, map[string]any{"ok": ok, "message": msg})
+}
+
+// writeVerifyError reports a failed Verify with the friendly explanation,
+// keeping the raw error as "detail" for the result box's tooltip.
+func (s *Server) writeVerifyError(w http.ResponseWriter, err error, service usermsg.Service) {
+	writeJSON(w, map[string]any{"ok": false, "message": s.friendlyError(err.Error(), service), "detail": err.Error()})
 }
 
 func atoiOr(s string, def int) int {

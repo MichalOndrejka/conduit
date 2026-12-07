@@ -558,6 +558,7 @@ function loadPreviewPage(offset) {
         var err = document.createElement('p');
         err.className = 'text-red-400';
         err.textContent = data.error || 'Preview failed.';
+        if (data.detail) err.title = 'Details: ' + data.detail;
         body.appendChild(err);
         return;
       }
