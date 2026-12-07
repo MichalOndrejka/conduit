@@ -29,3 +29,7 @@ are indented two spaces.
 
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
+
+### Security
+
+- Built with Go 1.27.4, which fixes an HTTP server crash in the standard library (GO-2026-6859).
