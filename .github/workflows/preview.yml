@@ -1,17 +1,19 @@
 # Preview builds for pull requests (see docs/releasing.md).
 #
 # After CI passes on a PR from this repository, this workflow publishes
-#   michalondrejka/conduit:pr-N-<sha> and :pr-N (amd64 + arm64)
-#   michalondrejka/conduit-compose:pr-N-<sha> and :pr-N (image pinned to pr-N-<sha>)
-# and comments on the PR with how to run it. :pr-N always points at the PR's
-# newest commit. When the PR is merged or closed, those tags are deleted.
-# Releases (:latest, :X.Y.Z) are never touched.
+#   michalondrejka/conduit:<version>-<sha> (amd64 + arm64)
+#   michalondrejka/conduit-compose:<version>-<sha> (image pinned to that tag)
+# where <version> is the latest release (0.0.0 before the first one) and
+# <sha> the PR's commit, e.g. 1.2.0-84757e6. It comments on the PR with how
+# to run it, then deletes the PR's older preview tags, so Docker Hub holds
+# only the newest preview of each PR. When the PR is merged or closed, that
+# one is deleted too. Releases (:latest, :X.Y.Z) are never touched.
 #
 # The workflow_run trigger always uses main's copy of this file, so changes to
 # it take effect only once they are merged.
 #
 # Needs repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN. The token
-# must have Read, Write & Delete scope, because the cleanup job deletes tags.
+# must have Read, Write & Delete scope, because old preview tags are deleted.
 name: Preview
 
 on:
@@ -34,6 +36,72 @@ env:
   IMAGE: michalondrejka/conduit
   COMPOSE_ARTIFACT: michalondrejka/conduit-compose
   MARKER: '<!-- conduit-preview -->'
+  # Shell functions both jobs use to find and delete a PR's preview tags on
+  # Docker Hub. Load with: eval "$HUB_LIB". Expects PR, DOCKERHUB_USERNAME,
+  # DOCKERHUB_TOKEN and GH_TOKEN.
+  HUB_LIB: |
+    hub_login() {
+      HUB_TOKEN=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{identifier: $u, secret: $p}' |
+        curl -fsS -X POST https://hub.docker.com/v2/auth/token -H 'Content-Type: application/json' -d @- |
+        jq -r .access_token) || return 1
+      [ -n "$HUB_TOKEN" ] && [ "$HUB_TOKEN" != null ]
+    }
+    # hub_tags REPO TEXT: the tags of REPO whose name contains TEXT. A
+    # repository that does not exist yet has none.
+    hub_tags() {
+      local url="https://hub.docker.com/v2/repositories/$1/tags/?page_size=100&name=$2" code
+      while [ -n "$url" ] && [ "$url" != null ]; do
+        code=$(curl -sS -o page.json -w '%{http_code}' -H "Authorization: Bearer $HUB_TOKEN" "$url") || return 1
+        [ "$code" = 404 ] && return 0
+        [ "$code" = 200 ] || { echo "::error::listing $1 tags: HTTP $code" >&2; return 1; }
+        jq -r '.results[].name' page.json
+        url=$(jq -r .next page.json)
+      done
+    }
+    # pr_tags REPO: this PR's preview tags in REPO: <version>-<sha> for each
+    # commit of the PR, the tag the PR comment names (PREV_TAG, which also
+    # covers commits a force-push removed), and the pr-N / pr-N-<sha> tags
+    # older versions of this workflow published.
+    pr_tags() {
+      {
+        hub_tags "$1" "pr-$PR" | grep -E "^pr-$PR(-|\$)" || true
+        for s in $(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --paginate --jq '.[].sha[0:7]'); do
+          hub_tags "$1" "$s" | grep -E -- "-$s\$" || true
+        done
+        [ -z "${PREV_TAG:-}" ] || echo "$PREV_TAG"
+      } | sort -u
+    }
+    # delete_pr_tags KEEP: deletes this PR's preview tags in both
+    # repositories, except KEEP. Release tags (latest, X.Y.Z) never match.
+    # Returns 1 if any could not be deleted.
+    delete_pr_tags() {
+      local failed=0 repo tag code
+      for repo in "$IMAGE" "$COMPOSE_ARTIFACT"; do
+        for tag in $(pr_tags "$repo"); do
+          [ "$tag" != "$1" ] && [ "$tag" != latest ] || continue
+          # A release is X.Y.Z or X.Y; a preview always has a "-<sha>" suffix.
+          [[ $tag =~ ^[0-9.]+$ ]] && continue
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer $HUB_TOKEN" "https://hub.docker.com/v2/repositories/$repo/tags/$tag/")
+          case $code in
+            2??|404) echo "Deleted $repo:$tag" ;;
+            *) echo "::error::deleting $repo:$tag: HTTP $code (does the token have Delete scope?)"; failed=1 ;;
+          esac
+        done
+      done
+      return $failed
+    }
+    # comment_id: the id of this PR's preview comment, or "".
+    comment_id() {
+      gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+        --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n1
+    }
+    # comment_tag ID: the preview tag the comment records, or "".
+    comment_tag() {
+      [ -n "$1" ] || return 0
+      gh api "repos/$GITHUB_REPOSITORY/issues/comments/$1" --jq .body |
+        sed -n 's/^<!-- preview-tag: \([A-Za-z0-9_.-]*\) -->$/\1/p' | head -n1
+    }
 
 jobs:
   publish:
@@ -68,20 +136,16 @@ jobs:
           ref: ${{ env.SHA }}
           fetch-depth: 0
 
-      # Version: the patch after the latest release tag in the PR's history,
-      # marked as a prerelease of this PR, e.g. 1.2.1-pr.12+a1b2c3d. It sorts
-      # below the real 1.2.1.
-      - name: Version and tags
+      # Version and tag: the latest release tag in the PR's history (0.0.0
+      # before the first release) and the commit, e.g. 1.2.0-84757e6.
+      - name: Version and tag
         id: v
         if: steps.pr.outputs.open == 'true'
         run: |
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || echo v0.0.0)
-          IFS=. read -r major minor patch <<< "${last#v}"
-          patch=${patch%%[!0-9]*}
           short=${SHA:0:7}
           {
-            echo "version=$major.$minor.$((patch + 1))-pr.$PR+$short"
-            echo "tag=pr-$PR-$short"
+            echo "version=${last#v}-$short"
             echo "short=$short"
           } >> "$GITHUB_OUTPUT"
 
@@ -99,9 +163,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.v.outputs.version }}
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}
-            ${{ env.IMAGE }}:pr-${{ env.PR }}
+          tags: ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
           push: true
           # Read-only: a workflow_run job may not write the Actions cache
           # ("cache write denied: token has no writable scopes"), and that
@@ -111,7 +173,7 @@ jobs:
       - name: Image reports its version
         if: steps.pr.outputs.open == 'true'
         run: |
-          got=$(docker run --rm "$IMAGE:${{ steps.v.outputs.tag }}" version)
+          got=$(docker run --rm "$IMAGE:${{ steps.v.outputs.version }}" version)
           [ "$got" = "${{ steps.v.outputs.version }}" ] || {
             echo "::error::image reports version '$got'"; exit 1; }
 
@@ -121,7 +183,7 @@ jobs:
       - name: Publish compose artifact
         if: steps.pr.outputs.open == 'true'
         run: |
-          tag="${{ steps.v.outputs.tag }}"
+          tag="${{ steps.v.outputs.version }}"
           sed -i "s|image: $IMAGE:latest|image: $IMAGE:$tag|" docker-compose.yml
           grep -q "image: $IMAGE:$tag" docker-compose.yml || {
             echo "::error::could not pin the image in docker-compose.yml"; exit 1; }
@@ -132,17 +194,23 @@ jobs:
           ! grep -q '^    build:' docker-compose.yml || {
             echo "::error::could not drop build from docker-compose.yml"; exit 1; }
           docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:$tag"
-          docker compose -f docker-compose.yml publish --yes "$COMPOSE_ARTIFACT:pr-$PR"
 
+      # The comment records the tag (preview-tag line), so the next preview
+      # and the cleanup can delete it even after a force-push.
       - name: Comment on the PR
+        id: comment
         if: steps.pr.outputs.open == 'true'
         run: |
-          tag="${{ steps.v.outputs.tag }}"
+          eval "$HUB_LIB"
+          tag="${{ steps.v.outputs.version }}"
+          id=$(comment_id)
+          echo "prev=$(comment_tag "$id")" >> "$GITHUB_OUTPUT"
           cat > body.md <<EOF
           $MARKER
+          <!-- preview-tag: $tag -->
           ### Preview build
 
-          \`${{ steps.v.outputs.version }}\`, built from ${{ steps.v.outputs.short }} after CI passed.
+          \`$tag\`, built from ${{ steps.v.outputs.short }} after CI passed. Each new push to this PR replaces it with a new tag.
 
           Replace the installed Conduit with this build (same data volume; back up first, see docs/install/upgrading.md):
 
@@ -156,15 +224,28 @@ jobs:
           CONDUIT_PORT=8001 docker compose -p conduit-pr$PR -f oci://docker.io/$COMPOSE_ARTIFACT:$tag up -d
           \`\`\`
 
-          Image: \`$IMAGE:$tag\`. \`:pr-$PR\` always points at this PR's newest preview. All of this PR's preview tags are deleted when it is merged or closed.
+          Image: \`$IMAGE:$tag\`. It is deleted when the PR gets a newer preview, or is merged or closed.
           EOF
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n1)
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md > /dev/null
           else
             gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@body.md > /dev/null
           fi
+
+      # After the comment points at the new tag, so it never names a deleted
+      # one. A failure here leaves old tags behind but the preview works, so
+      # it warns instead of failing the run.
+      - name: Delete the PR's older preview tags
+        if: steps.pr.outputs.open == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          PREV_TAG: ${{ steps.comment.outputs.prev }}
+        run: |
+          eval "$HUB_LIB"
+          hub_login || { echo "::warning::Docker Hub login failed; older preview tags were not deleted"; exit 0; }
+          delete_pr_tags "${{ steps.v.outputs.version }}" ||
+            echo "::warning::some older preview tags could not be deleted"
 
   cleanup:
     name: Delete preview tags
@@ -179,49 +260,20 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Delete pr-N and pr-N-* tags on Docker Hub
+      - name: Delete the PR's preview tags on Docker Hub
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          token=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_TOKEN" '{identifier: $u, secret: $p}' |
-            curl -fsS -X POST https://hub.docker.com/v2/auth/token -H 'Content-Type: application/json' -d @- |
-            jq -r .access_token)
-          [ -n "$token" ] && [ "$token" != null ] || { echo "::error::Docker Hub login failed"; exit 1; }
-
-          # Prints this PR's tags in a repository: exactly pr-N, or pr-N-<sha>
-          # (so pr-12 never matches pr-123). A repository that does not exist yet
-          # has no tags.
-          list_tags() {
-            local url="https://hub.docker.com/v2/repositories/$1/tags/?page_size=100&name=pr-$PR"
-            while [ -n "$url" ] && [ "$url" != null ]; do
-              code=$(curl -sS -o page.json -w '%{http_code}' -H "Authorization: Bearer $token" "$url")
-              [ "$code" = 404 ] && return 0
-              [ "$code" = 200 ] || { echo "::error::listing $1 tags: HTTP $code" >&2; cat page.json >&2; return 1; }
-              jq -r --arg t "pr-$PR" '.results[].name | select(. == $t or startswith($t + "-"))' page.json
-              url=$(jq -r .next page.json)
-            done
-          }
-
-          failed=0
-          for repo in "$IMAGE" "$COMPOSE_ARTIFACT"; do
-            tags=$(list_tags "$repo")
-            for tag in $tags; do
-              code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
-                -H "Authorization: Bearer $token" "https://hub.docker.com/v2/repositories/$repo/tags/$tag/")
-              case $code in
-                2??|404) echo "Deleted $repo:$tag" ;;
-                *) echo "::error::deleting $repo:$tag: HTTP $code (does the token have Delete scope?)"; failed=1 ;;
-              esac
-            done
-            [ -n "$tags" ] || echo "No preview tags in $repo"
-          done
-          exit $failed
+          eval "$HUB_LIB"
+          hub_login || { echo "::error::Docker Hub login failed"; exit 1; }
+          PREV_TAG=$(comment_tag "$(comment_id)")
+          delete_pr_tags ""
 
       - name: Mark the PR comment
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" | head -n1)
+          eval "$HUB_LIB"
+          id=$(comment_id)
           [ -n "$id" ] || exit 0
           printf '%s\n### Preview build\n\nThis PR is closed and its preview tags have been deleted from Docker Hub.\n' "$MARKER" > body.md
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md > /dev/null
