@@ -177,7 +177,7 @@ func (d *DocumentIndexer) Prepare(ctx context.Context, collection, preprocess st
 		// weights apart: the endpoint is part of the fingerprint.
 		digest = "url:" + strings.TrimRight(ec.BaseURL, "/")
 	}
-	return HashOf(indexFormat, strconv.Itoa(d.chunker.maxSize), strconv.Itoa(d.chunker.overlap),
+	return HashOf(indexFormat, strconv.Itoa(d.chunker.maxSize()), strconv.Itoa(d.chunker.overlap()),
 		ec.Model, digest, strconv.Itoa(len(vector)), strconv.Itoa(ec.MaxInputTokens), preprocess), nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/models"
@@ -16,26 +17,45 @@ var (
 	newline     = regexp.MustCompile(`\n`)
 )
 
+// TextChunker reads its sizes from *config.AppConfig on every call, like
+// EmbeddingService, so a Max input tokens change on the Settings page
+// shrinks the chunks of the next sync. A chunk sized at startup would
+// otherwise be cut short by Embed until a restart, losing text.
 type TextChunker struct {
-	maxSize int
-	overlap int
+	cfg *config.AppConfig
+
+	mu          sync.Mutex
+	warnedLimit int // the embed limit last warned about, so it logs once
 }
 
 func NewTextChunker(cfg *config.AppConfig) *TextChunker {
-	c := &TextChunker{
-		maxSize: cfg.Chunking.MaxChunkSize,
-		overlap: cfg.Chunking.Overlap,
-	}
-	effectiveEmbedChars := cfg.Embedding.MaxInputTokens * charsPerToken
-	if c.maxSize > effectiveEmbedChars {
-		log.Printf(
-			"warning: max_chunk_size (%d chars) exceeds embedding model limit (%d tokens × %d chars/token = %d chars) — clamping chunk size",
-			c.maxSize, cfg.Embedding.MaxInputTokens, charsPerToken, effectiveEmbedChars,
-		)
-		c.maxSize = effectiveEmbedChars
-	}
+	c := &TextChunker{cfg: cfg}
+	c.maxSize() // log a clamp at startup
 	return c
 }
+
+// maxSize is the configured chunk size, clamped to what the embedding model
+// accepts.
+func (c *TextChunker) maxSize() int {
+	size := c.cfg.Chunking.MaxChunkSize
+	tokens := c.cfg.Embedding.MaxInputTokens
+	limit := tokens * charsPerToken
+	if size <= limit {
+		return size
+	}
+	c.mu.Lock()
+	if c.warnedLimit != limit {
+		c.warnedLimit = limit
+		log.Printf(
+			"max_chunk_size (%d chars) exceeds the embedding model limit (%d tokens × %d chars/token = %d chars): chunks are %d chars",
+			size, tokens, charsPerToken, limit, limit,
+		)
+	}
+	c.mu.Unlock()
+	return limit
+}
+
+func (c *TextChunker) overlap() int { return c.cfg.Chunking.Overlap }
 
 // Chunk splits text into overlapping chunks no larger than maxSize characters.
 //
@@ -44,7 +64,7 @@ func NewTextChunker(cfg *config.AppConfig) *TextChunker {
 //  2. Last newline inside the window — natural for code
 //  3. Hard character cut — absolute fallback
 func (c *TextChunker) Chunk(text string) []models.TextChunk {
-	return c.chunk(text, c.maxSize)
+	return c.chunk(text, c.maxSize())
 }
 
 // ChunkDocument chunks doc's text, leaving room in every chunk for the
@@ -55,7 +75,7 @@ func (c *TextChunker) ChunkDocument(doc *models.SourceDocument) []models.TextChu
 		return c.Chunk(doc.Text)
 	}
 	reserve := len(formatChunkHeader(doc.ChunkHeader, maxHeaderChunkCount, maxHeaderChunkCount))
-	return c.chunk(doc.Text, max(c.maxSize-reserve, 1))
+	return c.chunk(doc.Text, max(c.maxSize()-reserve, 1))
 }
 
 // maxHeaderChunkCount sizes the reserved "chunk k/N" part of a chunk header;
@@ -142,7 +162,7 @@ func (c *TextChunker) chunk(text string, maxSize int) []models.TextChunk {
 		}
 
 		// Advance with overlap — always move forward by at least 1 char
-		start = max(start+1, end-c.overlap)
+		start = max(start+1, end-c.overlap())
 	}
 
 	return chunks

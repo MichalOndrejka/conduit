@@ -99,7 +99,7 @@ func (p *DocumentPreprocessor) EnabledForType(sourceType string) bool {
 // The endpoint URL is left out: another host serving the same model gives
 // the same summaries.
 func (p *DocumentPreprocessor) Fingerprint() string {
-	return fmt.Sprintf("preprocess|%s|%s|%d|%d|%d", p.model, p.systemPrompt, p.chunker.maxSize, p.chunker.overlap, minPreprocessLength)
+	return fmt.Sprintf("preprocess|%s|%s|%d|%d|%d", p.model, p.systemPrompt, p.chunker.maxSize(), p.chunker.overlap(), minPreprocessLength)
 }
 
 // Preprocess chunks each document (same chunker and overlap used for

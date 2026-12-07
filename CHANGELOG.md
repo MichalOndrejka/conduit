@@ -41,6 +41,7 @@ are indented two spaces.
 ### Fixed
 
 - The default Max input tokens was 8192, but `nomic-embed-text-v2-moe` accepts only 512, so long chunks failed to embed.
+- Lowering Max input tokens in Settings now takes effect on the next sync; before, chunks kept their old size until a restart and were cut short when embedded.
 
 ### Security
 
