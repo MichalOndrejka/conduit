@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/memory"
 	"github.com/MichalOndrejka/conduit/internal/models"
 	"github.com/MichalOndrejka/conduit/internal/rag"
@@ -396,6 +397,33 @@ func (s *Server) handleSyncSelected(w http.ResponseWriter, r *http.Request) {
 	ids := r.Form["ids"]
 	go s.sync.SyncSelected(context.Background(), ids)
 	http.Redirect(w, r, "/sources", http.StatusSeeOther)
+}
+
+// parallelOptions are the choices of the Sources page's sync-at-once
+// picker.
+func parallelOptions() []int {
+	var out []int
+	for n := config.MinSyncParallel; n <= config.MaxSyncParallel; n++ {
+		out = append(out, n)
+	}
+	return out
+}
+
+// handleSyncParallel sets how many sources sync at once, from the picker
+// beside Sync All. It applies to the syncs already queued too.
+func (s *Server) handleSyncParallel(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.FormValue("parallel"))
+	if err != nil || n < config.MinSyncParallel || n > config.MaxSyncParallel {
+		http.Error(w, fmt.Sprintf("parallel must be %d to %d", config.MinSyncParallel, config.MaxSyncParallel), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Sync.Parallel = n
+	if err := config.Save(s.cfg); err != nil {
+		httpError(w, err)
+		return
+	}
+	s.sync.SetParallel(n)
+	writeJSON(w, map[string]any{"ok": true, "parallel": n})
 }
 
 func (s *Server) handleSyncPause(w http.ResponseWriter, r *http.Request) {

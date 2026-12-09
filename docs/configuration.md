@@ -9,7 +9,7 @@ Conduit stores its runtime configuration in `config.json` inside its data direct
 | Locally on Linux | `$XDG_CONFIG_HOME/conduit` (`~/.config/conduit`) |
 | In a container | `/data` (the image's volume) |
 
-`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings; chunking, concurrency and `sources_file_path` are set in the file or by env var.
+`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings, and the Sources page how many sources sync at once; chunking, concurrency and `sources_file_path` are set in the file or by env var.
 
 The `localhost` URL defaults below become `host.docker.internal` when Conduit runs in a container (detected via `CONDUIT_IN_CONTAINER`, which the Docker image sets, or `/.dockerenv` / `/run/.containerenv`). Defaults only fill fields absent from `config.json`; saved values and env-var overrides always win.
 
@@ -46,6 +46,9 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
   },
   "search": {
     "pattern_scan_limit": 50000
+  },
+  "sync": {
+    "parallel": 4
   },
   "sources_file_path": "conduit-sources.json"
 }
@@ -153,6 +156,14 @@ How many chunks one `pattern_search` call scans before it stops and reports `"tr
 
 ---
 
+## Sync
+
+### `parallel`
+
+How many sources sync at once, `1` to `8`. Default `4`. Every sync counts, whether it was started by **Sync All**, a source's **Sync** button, **Save & sync** or `source_sync trigger`; the rest wait as queued. Each running sync also makes up to `embedding.concurrency` embedding calls at once. Set it with the picker beside **Sync All** on the Sources page; it applies at once, also to syncs already queued.
+
+---
+
 ## `sources_file_path`
 
 Path to the JSON file where source definitions are persisted. Defaults to `conduit-sources.json`; a relative path is taken inside the data directory.
@@ -234,4 +245,4 @@ Secrets (PATs, tokens, API keys) are managed on the **`/credentials`** page in t
 
 Source config fields (`Pat`, `Token`, `Password`, `ApiKeyValue`) store the credential name. At sync time, Conduit looks up the name in the in-memory cache, decrypts the value, and passes it to the HTTP client — the plaintext secret never appears in `conduit-sources.json` or the config file.
 
-**Cross-system portability**: credential names are stable identifiers. When you export sources and import them on another machine, the `/credentials` page shows one warning per referenced-but-missing credential, with a **Create** button that opens the add form with that name filled in, so you can create them before syncing. An export holds each source's id, type, name, disabled flag and config only — no sync times, status or errors — so imported sources show as never synced until you sync them here. Import is strict: every source must have a current type, a `Provider` of `api` or `github`, only that provider's config keys, and a config the source form would accept, and the file may hold no other fields (the sync fields older exports carry are dropped). If any source fails, nothing is imported and the error names each bad source. Test Cases and Work Items sources from older exports must be changed to Requirements or Backlog first.
+**Cross-system portability**: credential names are stable identifiers. When you export sources and import them on another machine, the `/credentials` page shows one warning per referenced-but-missing credential, with a **Create** button that opens the add form with that name filled in, so you can create them before syncing. An export holds each source's id, type, name, disabled flag and config only — no sync times, status or errors — so imported sources show as never synced until you sync them here. Import is strict: every source must have a current type, a `Provider` of `api` or `github`, only that provider's config keys, and a config the source form would accept, and the file may hold no other fields (the sync fields older exports carry are dropped). If any source fails, nothing is imported and the error names each bad source. Test Cases and Work Items sources from older exports must be changed to Requirement or Backlog first.

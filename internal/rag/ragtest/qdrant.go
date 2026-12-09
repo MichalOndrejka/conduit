@@ -5,6 +5,7 @@ package ragtest
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"sync"
@@ -225,8 +226,39 @@ func (q *Qdrant) Handler() http.Handler {
 			Limit       int             `json:"limit"`
 			Offset      json.RawMessage `json:"offset"`
 			WithPayload json.RawMessage `json:"with_payload"`
+			OrderBy     *struct {
+				Key       string `json:"key"`
+				Direction string `json:"direction"`
+			} `json:"order_by"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.OrderBy != nil {
+			// As Qdrant: points without the numeric key are left out, and an
+			// ordered scroll has no next page offset.
+			type ranked struct {
+				id string
+				v  float64
+			}
+			var rs []ranked
+			for id, p := range col {
+				if v, ok := p.Payload[body.OrderBy.Key].(float64); ok && body.Filter.matches(p.Payload) {
+					rs = append(rs, ranked{id, v})
+				}
+			}
+			desc := body.OrderBy.Direction == "desc"
+			sort.Slice(rs, func(i, j int) bool {
+				if rs[i].v != rs[j].v {
+					return (rs[i].v > rs[j].v) == desc
+				}
+				return rs[i].id < rs[j].id
+			})
+			points := []map[string]any{}
+			for _, r := range rs[:min(max(body.Limit, 0), len(rs))] {
+				points = append(points, map[string]any{"id": r.id, "payload": col[r.id].Payload})
+			}
+			writeJSON(w, map[string]any{"result": map[string]any{"points": points, "next_page_offset": nil}})
+			return
+		}
 		var include []string
 		var sel struct {
 			Include []string `json:"include"`
@@ -268,6 +300,37 @@ func (q *Qdrant) Handler() http.Handler {
 			next = ids[end]
 		}
 		writeJSON(w, map[string]any{"result": map[string]any{"points": points, "next_page_offset": next}})
+	})
+	handle("POST /collections/{name}/points/query", func(w http.ResponseWriter, r *http.Request, col map[string]*Point, _ string) {
+		var body struct {
+			Query  []float32 `json:"query"`
+			Limit  int       `json:"limit"`
+			Offset int       `json:"offset"`
+			Filter *filter   `json:"filter"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		type scored struct {
+			id    string
+			score float64
+		}
+		var hits []scored
+		for id, p := range col {
+			if body.Filter.matches(p.Payload) {
+				hits = append(hits, scored{id, cosine(body.Query, p.Vector)})
+			}
+		}
+		sort.Slice(hits, func(i, j int) bool {
+			if hits[i].score != hits[j].score {
+				return hits[i].score > hits[j].score
+			}
+			return hits[i].id < hits[j].id
+		})
+		points := []map[string]any{}
+		start := min(max(body.Offset, 0), len(hits))
+		for _, h := range hits[start:min(start+max(body.Limit, 0), len(hits))] {
+			points = append(points, map[string]any{"id": h.id, "score": h.score, "payload": col[h.id].Payload})
+		}
+		writeJSON(w, map[string]any{"result": map[string]any{"points": points}})
 	})
 	handle("POST /collections/{name}/points/count", func(w http.ResponseWriter, r *http.Request, col map[string]*Point, _ string) {
 		var body struct {
@@ -316,4 +379,22 @@ func (q *Qdrant) Handler() http.Handler {
 		writeJSON(w, map[string]any{"result": true})
 	})
 	return mux
+}
+
+// cosine is the cosine similarity of a and b, 0 when either is zero or
+// their sizes differ.
+func cosine(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(na*nb)
 }

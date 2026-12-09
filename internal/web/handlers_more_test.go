@@ -1,11 +1,14 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/MichalOndrejka/conduit/internal/config"
+	"github.com/MichalOndrejka/conduit/internal/memory"
 	"github.com/MichalOndrejka/conduit/internal/models"
 )
 
@@ -71,6 +74,86 @@ func TestHandleExperiencePageRenders(t *testing.T) {
 	resp := h.get("/experience")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+func experiencePoint(id, situation string, score float64) map[string]any {
+	return map[string]any{"id": id, "score": score, "payload": map[string]any{
+		models.PayloadText:           situation,
+		models.PropKey("guidance"):   "guidance for " + situation,
+		models.PropKey("created_at"): "2026-12-09T10:00:00Z",
+	}}
+}
+
+func TestHandleExperienceBrowsesNewestFirstWithPages(t *testing.T) {
+	h := newHarness(t)
+	var points []map[string]any
+	for i := range memory.PageSize + 1 {
+		points = append(points, experiencePoint(fmt.Sprintf("id-%02d", i), fmt.Sprintf("situation %02d", i), 0))
+	}
+	h.qd.mu.Lock()
+	h.qd.scroll[models.CollectionExperience] = points
+	h.qd.mu.Unlock()
+
+	body := bodyString(t, h.get("/experience"))
+	if !strings.Contains(body, "situation 00") || !strings.Contains(body, "situation 19") || strings.Contains(body, "situation 20") {
+		t.Error("page 1 doesn't hold exactly the first 20 entries")
+	}
+	if !strings.Contains(body, `href="/experience?page=2"`) || strings.Contains(body, "Previous") {
+		t.Error("page 1 should link to page 2 and to no previous page")
+	}
+	if !strings.Contains(body, "2026-12-09") {
+		t.Error("entry date missing")
+	}
+
+	body = bodyString(t, h.get("/experience?page=2"))
+	if !strings.Contains(body, "situation 20") || !strings.Contains(body, `href="/experience?page=1"`) || strings.Contains(body, "Next") {
+		t.Errorf("page 2 should hold the 21st entry, link back and not on")
+	}
+}
+
+func TestHandleExperienceSearchShowsScoresAndKeepsQuery(t *testing.T) {
+	h := newHarness(t)
+	var points []map[string]any
+	for i := range memory.PageSize + 1 {
+		points = append(points, experiencePoint(fmt.Sprintf("id-%02d", i), fmt.Sprintf("git case %02d", i), 0.9-float64(i)/100))
+	}
+	h.qd.mu.Lock()
+	h.qd.query[models.CollectionExperience] = points
+	h.qd.mu.Unlock()
+
+	body := bodyString(t, h.get("/experience?q=git+%26+rebase"))
+	if !strings.Contains(body, "Score 0.900") || !strings.Contains(body, "git case 00") {
+		t.Error("search results or their scores missing")
+	}
+	if !strings.Contains(body, `value="git &amp; rebase"`) {
+		t.Error("the search box doesn't keep the query")
+	}
+	if !strings.Contains(body, `href="/experience?q=git%20%26%20rebase&amp;page=2"`) {
+		t.Errorf("next page link doesn't keep the query")
+	}
+
+	h.qd.mu.Lock()
+	h.qd.query[models.CollectionExperience] = nil
+	h.qd.mu.Unlock()
+	if body := bodyString(t, h.get("/experience?q=nothing")); !strings.Contains(body, "No experiences match this search.") {
+		t.Error("no-match message missing")
+	}
+}
+
+func TestHandleExperienceShowsReadErrors(t *testing.T) {
+	h := newHarness(t)
+	h.qd.mu.Lock()
+	h.qd.failScroll = true
+	h.qd.mu.Unlock()
+	body := bodyString(t, h.get("/experience"))
+	if strings.Contains(body, "No experience entries stored yet.") || !strings.Contains(body, "bg-red-950/40") {
+		t.Error("a failed read must show an error, not an empty list")
+	}
+
+	body = bodyString(t, h.get(fmt.Sprintf("/experience?page=%d", memory.MaxRecentPage+1)))
+	if !strings.Contains(body, "search to find older ones") || !strings.Contains(body, fmt.Sprintf("page=%d", memory.MaxRecentPage)) {
+		t.Error("a page past the deepest should say so and link back")
 	}
 }
 
@@ -227,5 +310,38 @@ func TestHandleMapDataExperienceKindDecodesNamedVectors(t *testing.T) {
 	}
 	if body := bodyString(t, resp); !strings.Contains(body, "Experience") {
 		t.Errorf("expected an Experience point in the response, got %s", body)
+	}
+}
+
+func TestSyncParallelPickerSavesAndApplies(t *testing.T) {
+	h := newHarness(t)
+	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "One", Type: "documentation"})
+	body := bodyString(t, h.get("/sources"))
+	if !strings.Contains(body, `id="sync-parallel"`) || !strings.Contains(body, `<option value="4" selected>4 at a time</option>`) {
+		t.Error("the picker beside Sync All should show the default of 4 selected")
+	}
+
+	resp := h.postForm("/sources/sync-parallel", url.Values{"parallel": {"6"}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if h.server.sync.Parallel() != 6 || h.cfg.Sync.Parallel != 6 {
+		t.Errorf("service %d, config %d; want 6", h.server.sync.Parallel(), h.cfg.Sync.Parallel)
+	}
+	saved, err := config.Load()
+	if err != nil || saved.Sync.Parallel != 6 {
+		t.Errorf("saved config parallel = %v (%v), want 6", saved, err)
+	}
+	if body := bodyString(t, h.get("/sources")); !strings.Contains(body, `<option value="6" selected>`) {
+		t.Error("the page doesn't show the saved choice")
+	}
+
+	for _, bad := range []string{"0", "9", "x", ""} {
+		if resp := h.postForm("/sources/sync-parallel", url.Values{"parallel": {bad}}); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("parallel %q: status %d, want 400", bad, resp.StatusCode)
+		}
+	}
+	if h.server.sync.Parallel() != 6 {
+		t.Error("a rejected value changed the limit")
 	}
 }

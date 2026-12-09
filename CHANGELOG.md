@@ -33,12 +33,15 @@ are indented two spaces.
 
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
+- The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first with each match's similarity score, in pages of 20. The page also shows the day each experience was stored.
+- A picker beside **Sync All** sets how many sources sync at once, 1 to 8 (default 4). It is saved as `sync.parallel` and applies at once, also to syncs already queued.
 
 ### Changed
 
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
 - Changing Max input tokens, in Settings or with `EMBEDDING_MAX_INPUT_TOKENS`, now drops the embeddings of every source and every experience memory and marks the sources for re-index, as changing the model or dimensions does. Before, the old embeddings stayed and the sources list didn't show they needed a re-sync.
 - Saving a change to the embedding base URL, model, dimensions or max input tokens in Settings now asks for confirmation first, because it drops every source embedding and experience memory.
+- Source types now have one name everywhere, matching their search tools: Backlog, Requirement, Source Code, Test Code, Documentation, Commit, Pipeline Run and Pull Request. The Sources page used to show the raw type key (`CODE`, `COMMIT-HISTORY`), and the type picker, Settings, messages and docs used plurals (Requirements, Commit History, Pipeline Runs, Pull Requests). Stored types, the export file and the `source_manage` `type` values are unchanged.
 
 ### Fixed
 
@@ -46,6 +49,9 @@ are indented two spaces.
 - Lowering Max input tokens in Settings now takes effect on the next sync; before, chunks kept their old size until a restart and were cut short when embedded.
 - If Settings couldn't drop the old embeddings after an embedding change (for example, Qdrant was unreachable), it reported them as dropped and never tried again. It now shows an error, keeps the sources marked for re-index, and retries on the next save or restart.
 - A sync with an embedding model of another vector size emptied the source type's collection before it fetched anything, so a sync that then failed left every source of that type with no embeddings. The collection is now replaced only after every embedding of the sync has succeeded.
+- Sync All could run more syncs at once than the limit, such as 5 with a limit of 4, when a sync was already running, such as one started from a source's Sync button or by saving a source with Save & sync. All syncs now count against the one limit, and the ones waiting show as queued.
+- The Experience page didn't list the newest experiences first: it sorted each page on its own, so with more than 20 stored, a new one usually landed on a later page and looked as if it had never been saved. It now lists the newest first across every page, and shows an error instead of an empty list when Qdrant can't be read.
+- Reloading the Sources page during a sync restarted the banner's elapsed time from 0. The server now keeps when the current syncs began, so the time carries on across reloads and in every open tab.
 
 ### Security
 

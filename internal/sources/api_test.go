@@ -250,7 +250,7 @@ func TestFactorySelectsProvider(t *testing.T) {
 func TestNewRejectsRetiredTestCaseType(t *testing.T) {
 	s := src(map[string]string{"Url": "http://example.invalid"})
 	s.Type = models.RetiredSourceTestCase
-	if _, err := New(s, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "Requirements") {
+	if _, err := New(s, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "Requirement source") {
 		t.Fatalf("New(test-case) = %v, want an error pointing to Requirements", err)
 	}
 	s.Type = models.SourceRequirements

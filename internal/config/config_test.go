@@ -438,3 +438,11 @@ func TestSaveFailsWhenConfigPathIsADirectory(t *testing.T) {
 		t.Error("temp file left behind")
 	}
 }
+
+func TestClampSyncParallel(t *testing.T) {
+	for in, want := range map[int]int{0: DefaultSyncParallel, -3: MinSyncParallel, 1: 1, 6: 6, 50: MaxSyncParallel} {
+		if got := ClampSyncParallel(in); got != want {
+			t.Errorf("ClampSyncParallel(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

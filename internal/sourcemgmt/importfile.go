@@ -123,7 +123,7 @@ func parseImportedSource(raw json.RawMessage) (models.SourceDefinition, error) {
 	}
 	switch {
 	case src.Type == models.RetiredSourceTestCase:
-		return src, errors.New(`type "test-case" no longer exists: test cases are Requirements sources now`)
+		return src, errors.New(`type "test-case" no longer exists: test cases are Requirement sources now`)
 	case src.Type == models.RetiredSourceWorkItem:
 		return src, errors.New(`type "work-item" was renamed: use "backlog"`)
 	case !ValidType(src.Type):

@@ -26,20 +26,22 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/embedstate"
 	"github.com/MichalOndrejka/conduit/internal/models"
 	"github.com/MichalOndrejka/conduit/internal/rag"
+	"github.com/MichalOndrejka/conduit/internal/sourcemgmt"
 	"github.com/MichalOndrejka/conduit/internal/usermsg"
 )
 
 // preprocSourceTypes drives the per-source-type toggles in the preprocessing
-// form. Live types (Pipeline Runs, Pull Requests) are left out: they are read
+// form. Live types (Pipeline Run, Pull Request) are left out: they are read
 // by their tools on every call, never embedded, so nothing is preprocessed.
-var preprocSourceTypes = []struct{ Key, Label string }{
-	{"backlog", "Backlog"},
-	{"requirements", "Requirements"},
-	{"commit-history", "Commit History"},
-	{"code", "Source Code"},
-	{"test-code", "Test Code"},
-	{"documentation", "Documentation"},
-}
+var preprocSourceTypes = func() []struct{ Key, Label string } {
+	var out []struct{ Key, Label string }
+	for _, t := range sourcemgmt.Types {
+		if !models.IsLiveType(t.Value) {
+			out = append(out, struct{ Key, Label string }{t.Value, t.Label})
+		}
+	}
+	return out
+}()
 
 // ── Page ────────────────────────────────────────────────────────────────────
 

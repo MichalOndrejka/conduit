@@ -5,10 +5,12 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/MichalOndrejka/conduit/internal/buildinfo"
@@ -23,6 +25,7 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/stats"
 	"github.com/MichalOndrejka/conduit/internal/store"
 	"github.com/MichalOndrejka/conduit/internal/syncsvc"
+	"github.com/MichalOndrejka/conduit/internal/usermsg"
 )
 
 //go:embed templates/*.html
@@ -87,6 +90,7 @@ func NewServer(
 			Funcs(template.FuncMap{
 				"version":       func() string { return buildinfo.Version },
 				"syncErrorHint": func(syncErr, phase *string) string { return syncErrorHint(cfg, syncErr, phase) },
+				"typeLabel":     sourcemgmt.Label,
 			}).
 			ParseFS(templateFS, "templates/base.html", "templates/"+name))
 	}
@@ -149,6 +153,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /sources/{id}/delete", s.handleSourceDelete)
 	mux.HandleFunc("POST /sources/{id}/toggle", s.handleSourceToggle)
 	mux.HandleFunc("POST /sources/sync-selected", s.handleSyncSelected)
+	mux.HandleFunc("POST /sources/sync-parallel", s.handleSyncParallel)
 	mux.HandleFunc("POST /sources/{id}/sync/pause", s.handleSyncPause)
 	mux.HandleFunc("POST /sources/{id}/sync/resume", s.handleSyncResume)
 	mux.HandleFunc("POST /sources/{id}/sync/cancel", s.handleSyncCancel)
@@ -236,10 +241,12 @@ func (s *Server) renderIndex(w http.ResponseWriter, r *http.Request, importMsg, 
 		rows[i] = sourceRow{SourceDefinition: src, VectorCount: n}
 	}
 	s.render(w, s.indexTmpl, "base", map[string]any{
-		"Active":        "sources",
-		"Sources":       rows,
-		"ImportMessage": importMsg,
-		"ImportError":   importErr,
+		"Active":          "sources",
+		"Sources":         rows,
+		"ImportMessage":   importMsg,
+		"ImportError":     importErr,
+		"Parallel":        s.sync.Parallel(),
+		"ParallelOptions": parallelOptions(),
 	})
 }
 
@@ -328,19 +335,42 @@ func (s *Server) scrollForStructure(
 }
 
 func (s *Server) handleExperience(w http.ResponseWriter, r *http.Request) {
-	entries, next, err := s.memory.GetAllPaginated(r.Context(), 20,
-		parseScrollOffset(r.URL.Query().Get("offset")))
-	if err != nil {
-		// Collection may not exist yet — show an empty page instead of a 500.
-		entries = nil
-		next = nil
+	// q searches by meaning; without it the page lists the newest first.
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil || page < 1 {
+		page = 1
 	}
-	s.render(w, s.experienceTmpl, "base", map[string]any{
-		"Active":     "experience",
-		"Entries":    entries,
-		"Count":      s.memory.Count(r.Context()),
-		"NextOffset": offsetParam(next),
-	})
+	var entries []memory.Entry
+	var hasMore bool
+	if query != "" {
+		entries, hasMore, err = s.memory.Search(r.Context(), query, page)
+	} else {
+		entries, hasMore, err = s.memory.Recent(r.Context(), page)
+	}
+	errMsg := ""
+	switch {
+	case errors.Is(err, memory.ErrPageTooDeep):
+		errMsg = err.Error()
+	case err != nil:
+		// An empty page would read as "nothing stored": say what failed.
+		log.Printf("warning: reading experiences: %v", err)
+		errMsg = s.friendlyError(err.Error(), usermsg.Unknown)
+	}
+	data := map[string]any{
+		"Active":  "experience",
+		"Entries": entries,
+		"Query":   query,
+		"Page":    page,
+		"Error":   errMsg,
+	}
+	if page > 1 {
+		data["PrevPage"] = page - 1
+	}
+	if hasMore {
+		data["NextPage"] = page + 1
+	}
+	s.render(w, s.experienceTmpl, "base", data)
 }
 
 // handleExperienceCreateGet shows the "Add experience" form, the Experience

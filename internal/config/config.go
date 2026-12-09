@@ -43,12 +43,37 @@ type SearchConfig struct {
 	PatternScanLimit int `json:"pattern_scan_limit"`
 }
 
+// SyncConfig tunes syncing.
+type SyncConfig struct {
+	// Parallel is how many sources sync at once, MinSyncParallel to
+	// MaxSyncParallel. Each sync also runs Embedding.Concurrency embed calls
+	// at once.
+	Parallel int `json:"parallel"`
+}
+
+// Bounds and default of SyncConfig.Parallel.
+const (
+	MinSyncParallel     = 1
+	MaxSyncParallel     = 8
+	DefaultSyncParallel = 4
+)
+
+// ClampSyncParallel brings n within MinSyncParallel…MaxSyncParallel; 0 (not
+// set) is DefaultSyncParallel.
+func ClampSyncParallel(n int) int {
+	if n == 0 {
+		return DefaultSyncParallel
+	}
+	return min(max(n, MinSyncParallel), MaxSyncParallel)
+}
+
 type AppConfig struct {
 	Embedding       EmbeddingConfig     `json:"embedding"`
 	Qdrant          QdrantConfig        `json:"qdrant"`
 	Chunking        ChunkingConfig      `json:"chunking"`
 	Preprocessing   PreprocessingConfig `json:"preprocessing"`
 	Search          SearchConfig        `json:"search"`
+	Sync            SyncConfig          `json:"sync"`
 	SourcesFilePath string              `json:"sources_file_path"`
 }
 
@@ -100,6 +125,7 @@ func defaults() AppConfig {
 			},
 		},
 		Search:          SearchConfig{PatternScanLimit: DefaultPatternScanLimit},
+		Sync:            SyncConfig{Parallel: DefaultSyncParallel},
 		SourcesFilePath: "conduit-sources.json",
 	}
 }

@@ -61,7 +61,7 @@ func RegisterPullRequestTool(s *server.MCPServer, srcs SourceLister, store secre
 	tool := mcp.NewTool("search_pull_request",
 		mcp.WithDescription(`Find and read Azure DevOps and GitHub pull requests, live from the provider, for code `+
 			`review and questions about changes. Read-only; nothing is indexed, so every answer is current. `+
-			`{"mode":"list","source_id":...} finds pull requests of a configured repository (a Pull Requests `+
+			`{"mode":"list","source_id":...} finds pull requests of a configured repository (a Pull Request `+
 			`source, or any source of the repository; ids from source_sync status mode) by status, author, reviewer `+
 			`("me" works) and target branch, newest first. Every other mode takes the pull request's web URL, which is `+
 			`matched to a configured source of the same organization or server for credentials. `+
