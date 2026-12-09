@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="mb-6">
   <a href="{{.BackHref}}" class="text-sm text-slate-400 hover:text-violet-400">&larr; {{.BackLabel}}</a>
-  <h1 class="text-2xl font-semibold text-white mt-2">Vector map {{template "tip" "Scroll to pan, Ctrl+scroll to zoom. Click a legend entry to hide or show its points; press and drag across entries to hide or show several at once."}}</h1>
+  <h1 class="text-2xl font-semibold text-white mt-2">Vector map {{template "tip" "Scroll to zoom; drag with the left or middle mouse button to move around. Click a legend entry to hide or show its points; press and drag across entries to hide or show several at once."}}</h1>
 </div>
 
 <div id="map-error" class="hidden mb-4 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300"></div>
@@ -23,7 +23,7 @@
 <div id="card" class="tab-panel p-4">
   <div class="flex flex-col md:flex-row gap-4">
     <div class="flex-1 min-w-0">
-      <div id="plotWrap" class="relative overflow-scroll rounded-xl border border-slate-800 bg-slate-950/40" style="height:70vh">
+      <div id="plotWrap" class="relative overflow-scroll cursor-grab rounded-xl border border-slate-800 bg-slate-950/40" style="height:70vh">
         <svg id="plot" viewBox="0 0 800 520" class="block"></svg>
         <div id="mapLoading" class="absolute inset-0 flex items-center justify-center" role="status">
           <svg id="mapLoadingDots" viewBox="0 0 200 130" class="w-64 max-w-[60%]" aria-hidden="true"></svg>
@@ -141,22 +141,41 @@ function applyZoom(target, ax, ay) {
   plotWrap.scrollTop = newScrollTop;
 }
 
+// The wheel zooms at the cursor, as on a map (Ctrl+wheel and a touchpad
+// pinch, which arrives as Ctrl+wheel, too, instead of zooming the page).
 plotWrap.addEventListener('wheel', (e) => {
-  if (e.ctrlKey) {
-    e.preventDefault();
-    const rect = plotWrap.getBoundingClientRect();
-    applyZoom(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX - rect.left, e.clientY - rect.top);
-    return;
-  }
-  // Apply both axes from a single wheel event so trackpad diagonal swipes pan
-  // diagonally — native overflow scrolling locks to one axis per gesture.
-  const canScrollX = plotWrap.scrollWidth > plotWrap.clientWidth;
-  const canScrollY = plotWrap.scrollHeight > plotWrap.clientHeight;
-  if (!canScrollX && !canScrollY) return;
   e.preventDefault();
-  plotWrap.scrollLeft += e.deltaX;
-  plotWrap.scrollTop += e.deltaY;
+  const rect = plotWrap.getBoundingClientRect();
+  applyZoom(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX - rect.left, e.clientY - rect.top);
 }, { passive: false });
+
+// Dragging with the left or middle button pans. The scrollbars keep their
+// own drag; the middle button doesn't start the browser's autoscroll.
+let drag = null;
+plotWrap.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 && e.button !== 1) return;
+  const rect = plotWrap.getBoundingClientRect();
+  if (e.clientX - rect.left >= plotWrap.clientWidth || e.clientY - rect.top >= plotWrap.clientHeight) return; // a scrollbar
+  e.preventDefault();
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: plotWrap.scrollLeft, top: plotWrap.scrollTop };
+  plotWrap.setPointerCapture(e.pointerId);
+  plotWrap.style.cursor = 'grabbing';
+  tooltip.classList.add('hidden');
+});
+plotWrap.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  plotWrap.scrollLeft = drag.left - (e.clientX - drag.x);
+  plotWrap.scrollTop = drag.top - (e.clientY - drag.y);
+});
+const endDrag = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag = null;
+  plotWrap.style.cursor = '';
+};
+plotWrap.addEventListener('pointerup', endDrag);
+plotWrap.addEventListener('pointercancel', endDrag);
+plotWrap.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll
+plotWrap.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
 
 function moveTooltip(e) {
   const pad = 12;
@@ -347,6 +366,7 @@ function render(pts) {
     c.setAttribute('fill', sourceColors[p.source]); c.setAttribute('fill-opacity', '0.75');
     c.classList.add('cursor-pointer');
     c.addEventListener('mouseenter', (e) => {
+      if (drag) return;
       c.setAttribute('stroke', '#fff');
       c.setAttribute('stroke-width', POINT_STROKE / zoom);
       tooltip.innerHTML = `

@@ -40,6 +40,7 @@ are indented two spaces.
 
 ### Changed
 
+- On the vector map the mouse wheel zooms, at the cursor, and dragging with the left or middle mouse button moves the map. Before, the wheel only scrolled and zooming needed Ctrl.
 - The vector map samples each source's vectors at random (with Qdrant 1.11 or later) instead of taking the first 200 by ID, so a large source is shown fairly. Both views show the same sample.
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
 - Changing Max input tokens, in Settings or with `EMBEDDING_MAX_INPUT_TOKENS`, now drops the embeddings of every source and every experience memory and marks the sources for re-index, as changing the model or dimensions does. Before, the old embeddings stayed and the sources list didn't show they needed a re-sync.
