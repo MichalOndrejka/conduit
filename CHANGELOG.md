@@ -50,6 +50,7 @@ are indented two spaces.
 
 ### Fixed
 
+- The info icons sit centred on the text beside them; they sat a few pixels low, more beside headings.
 - Zooming in on the vector map no longer enlarges the points until they cover each other: they keep their size and spread apart.
 - Repository files saved in UTF-16, UTF-32 or a legacy code page (such as Windows-1250, Windows-1251 or Shift_JIS) are now read and indexed instead of being skipped as binary. Each file's encoding is detected on its own, from its content.
 - The default Max input tokens was 8192, but `nomic-embed-text-v2-moe` accepts only 512, so long chunks failed to embed.
