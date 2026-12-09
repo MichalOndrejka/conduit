@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/japanese"
 	"golang.org/x/text/encoding/korean"
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -45,6 +46,8 @@ func TestDecodeTextDetectsEachFilesEncoding(t *testing.T) {
 		{"UTF-16 LE without BOM", unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM), csharp("Výpočet počtu položiek")},
 		{"UTF-16 BE without BOM", unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM), csharp("Výpočet počtu položiek")},
 		{"UTF-32 LE with BOM", utf32.UTF32(utf32.LittleEndian, utf32.UseBOM), csharp("Výpočet")},
+		{"UTF-32 BE with BOM", utf32.UTF32(utf32.BigEndian, utf32.UseBOM), csharp("Výpočet")},
+		{"UTF-32 LE without BOM", utf32.UTF32(utf32.LittleEndian, utf32.IgnoreBOM), csharp("Výpočet")},
 		{"UTF-32 BE without BOM", utf32.UTF32(utf32.BigEndian, utf32.IgnoreBOM), csharp("Výpočet")},
 		{"Slovak 1250", charmap.Windows1250, csharp("Výpočet počtu položiek pre účtovný doklad, ktorý ešte nebol schválený")},
 		{"Slovak 1250, a name", charmap.Windows1250, csharp("Autor: Ondrejka – výpočet")},
@@ -59,6 +62,7 @@ func TestDecodeTextDetectsEachFilesEncoding(t *testing.T) {
 		{"copyright 1252", charmap.Windows1252, csharp("© 2024 Contoso – all rights reserved")},
 		{"Russian 1251", charmap.Windows1251, csharp("Проверка количества элементов перед сохранением в базу данных")},
 		{"Russian 1251, one word", charmap.Windows1251, csharp("Счётчик")},
+		{"Russian 1251, first byte", charmap.Windows1251, "Счётчик\n" + csharp("x")},
 		{"Russian KOI8-R", charmap.KOI8R, csharp("Проверка количества элементов перед сохранением в базу данных")},
 		{"Greek 1253", charmap.Windows1253, csharp("Έλεγχος ποσότητας πριν την αποθήκευση")},
 		{"Hebrew 1255", charmap.Windows1255, csharp("בדיקת כמות לפני השמירה במסד הנתונים")},
@@ -101,6 +105,7 @@ func TestDecodeTextRejectsBinary(t *testing.T) {
 		"tiny with zero":     []byte("\x89PN\x00"),
 		"control characters": controls,
 		"zeros":              make([]byte, 100),
+		"UTF-16 BOM, binary": append([]byte{0xFF, 0xFE}, png...),
 	} {
 		if text, ok := decodeText(data); ok {
 			t.Errorf("%s: read as text %q", name, text)
@@ -165,5 +170,18 @@ func TestReadRepoZipDecodesEachFile(t *testing.T) {
 	}
 	if f := got["/AppB/source/Logo.png"]; !f.skipped {
 		t.Error("a PNG must still be skipped")
+	}
+}
+
+// Every code page taken from the detector has a real decoder: none is the
+// WHATWG replacement encoding, which reads a whole file as one U+FFFD.
+func TestDetectedCharsetsHaveDecoders(t *testing.T) {
+	for _, names := range []map[string]string{multiByteCharsets, scriptCharsets} {
+		for detected, name := range names {
+			enc, err := htmlindex.Get(name)
+			if err != nil || enc == encoding.Replacement {
+				t.Errorf("%s → %s: no decoder (%v)", detected, name, err)
+			}
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -365,5 +366,21 @@ func TestSyncParallelPickerSavesAndApplies(t *testing.T) {
 	}
 	if h.server.sync.Parallel() != 6 {
 		t.Error("a rejected value changed the limit")
+	}
+
+	// A config that can't be written: the error shows, the limit stays.
+	t.Setenv("CONDUIT_CONFIG", filepath.Join(t.TempDir(), "missing", "config.json"))
+	if resp := h.postForm("/sources/sync-parallel", url.Values{"parallel": {"2"}}); resp.StatusCode < 500 {
+		t.Errorf("unwritable config: status %d, want a server error", resp.StatusCode)
+	}
+	if h.server.sync.Parallel() != 6 {
+		t.Errorf("an unsaved choice changed the limit to %d", h.server.sync.Parallel())
+	}
+}
+
+// With no sync service there is no sync activity to time.
+func TestSyncElapsedWithoutSyncService(t *testing.T) {
+	if got := (&Server{}).syncElapsed(); got.ElapsedMs != nil {
+		t.Errorf("syncElapsed = %d, want none", *got.ElapsedMs)
 	}
 }

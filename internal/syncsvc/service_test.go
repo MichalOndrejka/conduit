@@ -900,3 +900,30 @@ func TestSetParallelStartsQueuedSyncs(t *testing.T) {
 		t.Errorf("Parallel after 99 = %d, want %d", svc.Parallel(), config.MaxSyncParallel)
 	}
 }
+
+// Sync All leaves a source that is already syncing to its running sync:
+// it is fetched once, not twice, and takes one slot.
+func TestSyncSelectedSkipsASourceAlreadySyncing(t *testing.T) {
+	api, apiSrv := newBlockingAPI(t)
+	svc, st, _, src := setupPipeline(t, apiSrv.URL)
+	ids := addSources(t, st, src, 1)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); svc.Sync(context.Background(), src.ID) }()
+	api.waitInFlight(t, 1)
+	go func() { defer wg.Done(); svc.SyncSelected(context.Background(), append([]string{src.ID}, ids...)) }()
+	api.waitInFlight(t, 2)
+	time.Sleep(50 * time.Millisecond) // a second fetch of src would show up now
+	close(api.release)
+	wg.Wait()
+
+	if api.maxSeen != 2 {
+		t.Errorf("%d fetches ran at once, want 2 (src once, the other once)", api.maxSeen)
+	}
+	for _, id := range append(ids, src.ID) {
+		if saved, _ := st.Get(id); saved.SyncStatus != "completed" {
+			t.Errorf("source %s status = %q, want completed", id, saved.SyncStatus)
+		}
+	}
+}

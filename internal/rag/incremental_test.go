@@ -25,6 +25,7 @@ type incHarness struct {
 	embeds  atomic.Int32 // embedding calls, the probe excluded
 	dims    atomic.Int32 // vector size the embedding server returns, 3 when 0
 	failing atomic.Bool  // embedding calls, the probe excluded, fail
+	noDrop  atomic.Bool  // Qdrant refuses to delete a collection
 	indexer *DocumentIndexer
 }
 
@@ -54,7 +55,14 @@ func newIncHarness(t *testing.T) *incHarness {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"embedding": vector}}})
 	}))
 	t.Cleanup(embedSrv.Close)
-	qdSrv := httptest.NewServer(h.qd.Handler())
+	qdHandler := h.qd.Handler()
+	qdSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.noDrop.Load() && r.Method == http.MethodDelete && strings.Count(strings.Trim(r.URL.Path, "/"), "/") == 1 {
+			http.Error(w, "delete refused", http.StatusInternalServerError)
+			return
+		}
+		qdHandler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(qdSrv.Close)
 
 	h.cfg = &config.AppConfig{}
@@ -62,7 +70,7 @@ func newIncHarness(t *testing.T) *incHarness {
 	h.cfg.Embedding.BaseURL = embedSrv.URL + "/v1"
 	h.cfg.Embedding.Model = "m"
 	h.cfg.Embedding.MaxInputTokens = 8192
-	h.cfg.Embedding.Concurrency = 4
+	h.cfg.Sync.Parallel = 4
 	h.cfg.Chunking.MaxChunkSize = 100
 	h.cfg.Chunking.Overlap = 10
 	h.rebuild()
@@ -268,6 +276,32 @@ func TestIncrementalModelSizeChangeKeepsPointsUntilEmbedded(t *testing.T) {
 	}
 	if n := h.qd.Count(incColl, "", nil); n != res.Chunks {
 		t.Errorf("points %d, want %d", n, res.Chunks)
+	}
+}
+
+// When the collection sized for the old model can't be dropped, the sync
+// fails before writing anything: the old points stay, and the next sync
+// that can drop it re-embeds everything into a collection of the new size.
+func TestIncrementalModelSizeChangeKeepsPointsWhenTheSwapFails(t *testing.T) {
+	h := newIncHarness(t)
+	docs := []models.SourceDocument{incDoc("a", "alpha"), incDoc("b", "beta")}
+	h.dims.Store(5)
+	h.mustSync(docs)
+	before := h.qd.Count(incColl, "", nil)
+
+	h.dims.Store(3)
+	h.noDrop.Store(true)
+	if _, _, err := h.sync(docs, ApplyOptions{}); err == nil {
+		t.Fatal("want the collection delete failure")
+	}
+	if n := h.qd.Count(incColl, "", nil); n != before || h.qd.Sizes[incColl] != 5 {
+		t.Fatalf("after a failed swap: %d points, size %d; want %d points, size 5 untouched", n, h.qd.Sizes[incColl], before)
+	}
+
+	h.noDrop.Store(false)
+	plan, res := h.mustSync(docs)
+	if counts(plan) != [5]int{0, 2, 0, 0, 0} || h.qd.Sizes[incColl] != 3 || h.qd.Count(incColl, "", nil) != res.Chunks {
+		t.Errorf("retry: plan %v, size %d, %d points; want both re-embedded into size 3", counts(plan), h.qd.Sizes[incColl], h.qd.Count(incColl, "", nil))
 	}
 }
 

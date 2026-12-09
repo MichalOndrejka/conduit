@@ -115,3 +115,25 @@ func TestLimiterGivesUpOnCancelAndStop(t *testing.T) {
 		t.Fatal("the slot leaked")
 	}
 }
+
+// A waiter whose context ends just as a slot comes free may be granted the
+// slot while giving up: it hands the slot on, so no slot is ever lost.
+func TestLimiterLosesNoSlotWhenWaitersGiveUp(t *testing.T) {
+	l := newLimiter(1)
+	for range 200 {
+		if !l.tryAcquire() {
+			t.Fatal("the slot was lost")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		got := acquireAsync(ctx, l, nil)
+		waitWaiters(t, l, 1)
+		cancel()
+		l.release() // grants the slot to the waiter that is giving up
+		if <-got {
+			l.release()
+		}
+	}
+	if !l.tryAcquire() || l.tryAcquire() {
+		t.Fatal("want exactly the one slot free")
+	}
+}

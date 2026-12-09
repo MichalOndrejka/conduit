@@ -188,3 +188,24 @@ func TestEntryDate(t *testing.T) {
 		}
 	}
 }
+
+// Before anything is remembered, a search (page 0 read as 1) finds nothing
+// rather than failing.
+func TestSearchBeforeAnythingIsRemembered(t *testing.T) {
+	svc, _ := newFakeService(t)
+	entries, more, err := svc.Search(context.Background(), "anything", 0)
+	if err != nil || len(entries) != 0 || more {
+		t.Errorf("Search = %v, %v, %v; want empty", entries, more, err)
+	}
+}
+
+func TestSearchReportsVectorStoreFailure(t *testing.T) {
+	qd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer qd.Close()
+	svc := NewService(newVectorStore(t, qd), newEmbeddingService(t, keywordEmbedder(t)))
+	if _, _, err := svc.Search(context.Background(), "anything", 1); err == nil {
+		t.Error("Search with Qdrant failing: no error")
+	}
+}

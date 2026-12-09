@@ -12,7 +12,6 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/htmlindex"
-	"golang.org/x/text/encoding/ianaindex"
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/encoding/unicode/utf32"
 )
@@ -209,11 +208,13 @@ const (
 )
 
 // multiByteCharsets are the East Asian code pages taken from the detector,
-// by the names it gives them.
+// by the names it gives them. The ISO-2022 ones are left out: they are
+// 7-bit, so their files are valid UTF-8 and never get here, and the
+// decoder index reads ISO-2022-KR and -CN as the WHATWG replacement
+// encoding, which would turn a whole file into one U+FFFD.
 var multiByteCharsets = map[string]string{
-	"shift_jis": "shift_jis", "euc-jp": "euc-jp", "iso-2022-jp": "iso-2022-jp",
-	"euc-kr": "euc-kr", "iso-2022-kr": "iso-2022-kr",
-	"big5": "big5", "gb-18030": "gb18030", "iso-2022-cn": "iso-2022-cn",
+	"shift_jis": "shift_jis", "euc-jp": "euc-jp", "euc-kr": "euc-kr",
+	"big5": "big5", "gb-18030": "gb18030",
 }
 
 // scriptCharsets are the detector's names for the code pages of non-Latin
@@ -251,13 +252,8 @@ func detectCharset(sample []byte, allowed map[string]string, minConfidence int) 
 	if !ok {
 		return nil
 	}
-	if enc, err := htmlindex.Get(name); err == nil {
-		return enc
-	}
-	if enc, err := ianaindex.IANA.Encoding(name); err == nil {
-		return enc
-	}
-	return nil
+	enc, _ := htmlindex.Get(name) // each name resolves (TestDetectedCharsetsHaveDecoders)
+	return enc
 }
 
 // codePage is a single-byte Windows code page: the accented letters of each
@@ -324,10 +320,7 @@ func decodeSingleByte(data []byte, cm *charmap.Charmap) string {
 // word made mostly of accented Latin letters (what Cyrillic or Greek read
 // as a Latin code page looks like) score down.
 func singleByteScore(data []byte, cp codePage) int {
-	runes := []rune(decodeSingleByte(data, cp.charmap))
-	if len(runes) != len(data) {
-		return math.MinInt // every byte decodes to one rune
-	}
+	runes := []rune(decodeSingleByte(data, cp.charmap)) // a rune per byte
 	letter := func(i int) bool { return i >= 0 && i < len(runes) && gounicode.IsLetter(runes[i]) }
 	score := 0
 	var letters []rune // the non-ASCII Latin letters, lowercase
