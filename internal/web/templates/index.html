@@ -28,10 +28,13 @@
 {{else}}
 <div class="flex items-center gap-3 mb-3 text-sm text-slate-400">
   <button type="button" onclick="syncAll()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-800">Sync All</button>
-  <select id="sync-parallel" aria-label="Sources synced at a time" onchange="setParallel(this)"
-          class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-300">
-    {{range .ParallelOptions}}<option value="{{.}}"{{if eq . $.Parallel}} selected{{end}}>{{.}} at a time</option>{{end}}
-  </select>
+  <div class="relative">
+    <select id="sync-parallel" aria-label="Sources synced at a time" onchange="setParallel(this)"
+            class="appearance-none cursor-pointer rounded-lg border border-slate-700 bg-transparent py-1.5 pl-3 pr-7 text-xs hover:bg-slate-800 focus:outline-none focus:border-violet-500 [&>option]:bg-slate-900 [&>option]:text-slate-200">
+      {{range .ParallelOptions}}<option value="{{.}}"{{if eq . $.Parallel}} selected{{end}}>{{.}} at a time</option>{{end}}
+    </select>
+    <svg aria-hidden="true" class="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.17l3.71-3.94a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06z" clip-rule="evenodd"/></svg>
+  </div>
   <div id="sync-eta" class="ml-auto text-xs text-violet-300 bg-violet-950/30 border border-violet-900 rounded-lg px-3 py-2" style="visibility:hidden">&nbsp;</div>
 </div>
 <div class="space-y-3">

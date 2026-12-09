@@ -12,7 +12,6 @@
   <input type="search" name="q" value="{{.Query}}" placeholder="Search experiences by meaning" aria-label="Search experiences"
          class="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
   <button type="submit" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Search</button>
-  {{if .Query}}<a href="/experience" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Clear</a>{{end}}
   {{template "tip" "Finds the experiences whose situation is closest in meaning to your words, best match first, as experience_retrieve does for agents. The score is the similarity, up to 1. Without a search the newest come first."}}
 </form>
 
