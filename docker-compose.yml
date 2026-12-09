@@ -68,10 +68,6 @@ services:
       QDRANT_URL: http://qdrant:6333
       # Ollama's URL and the models are deliberately not set here: env vars
       # override the Settings page on every start, and Settings owns them.
-
-      # Sync tuning: parallel embedding and preprocessing requests to Ollama.
-      EMBEDDING_CONCURRENCY: ${EMBEDDING_CONCURRENCY:-4}
-      PREPROCESSING_CONCURRENCY: ${PREPROCESSING_CONCURRENCY:-4}
     depends_on:
       qdrant:
         condition: service_healthy

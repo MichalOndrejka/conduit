@@ -67,11 +67,8 @@ func TestLoadDefaultsWhenNoConfigFile(t *testing.T) {
 	if cfg.Embedding.Model != "nomic-embed-text-v2-moe" {
 		t.Errorf("Embedding.Model = %q, want default", cfg.Embedding.Model)
 	}
-	if cfg.Embedding.Concurrency != 4 {
-		t.Errorf("Embedding.Concurrency = %d, want 4", cfg.Embedding.Concurrency)
-	}
-	if cfg.Preprocessing.Concurrency != 4 {
-		t.Errorf("Preprocessing.Concurrency = %d, want 4", cfg.Preprocessing.Concurrency)
+	if cfg.Sync.Parallel != 4 || cfg.RequestsPerSync() != 4 {
+		t.Errorf("Sync.Parallel = %d, RequestsPerSync = %d; want 4", cfg.Sync.Parallel, cfg.RequestsPerSync())
 	}
 	if cfg.Qdrant.URL != "http://localhost:6333" {
 		t.Errorf("Qdrant.URL = %q, want default http://localhost:6333", cfg.Qdrant.URL)
@@ -102,8 +99,8 @@ func TestLoadPartialConfigFileKeepsRemainingDefaults(t *testing.T) {
 	}
 	// Fields absent from the JSON must keep the struct's pre-unmarshal
 	// (default) value rather than being zeroed out.
-	if cfg.Embedding.Concurrency != 4 {
-		t.Errorf("Embedding.Concurrency = %d, want default 4 preserved", cfg.Embedding.Concurrency)
+	if cfg.Embedding.MaxInputTokens != 512 {
+		t.Errorf("Embedding.MaxInputTokens = %d, want default 512 preserved", cfg.Embedding.MaxInputTokens)
 	}
 	if cfg.Qdrant.URL != "http://localhost:6333" {
 		t.Errorf("Qdrant.URL = %q, want default preserved", cfg.Qdrant.URL)
@@ -130,10 +127,8 @@ func TestLoadEnvVarOverrides(t *testing.T) {
 	t.Setenv("EMBEDDING_BASE_URL", "http://env-embed/v1")
 	t.Setenv("EMBEDDING_DIMENSIONS", "1536")
 	t.Setenv("EMBEDDING_MAX_INPUT_TOKENS", "4096")
-	t.Setenv("EMBEDDING_CONCURRENCY", "8")
 	t.Setenv("PREPROCESSING_MODEL", "env-chat-model")
 	t.Setenv("PREPROCESSING_BASE_URL", "http://env-chat/v1")
-	t.Setenv("PREPROCESSING_CONCURRENCY", "6")
 
 	cfg, err := Load()
 	if err != nil {
@@ -151,10 +146,8 @@ func TestLoadEnvVarOverrides(t *testing.T) {
 		{"Embedding.BaseURL", cfg.Embedding.BaseURL, "http://env-embed/v1"},
 		{"Embedding.Dimensions", cfg.Embedding.Dimensions, 1536},
 		{"Embedding.MaxInputTokens", cfg.Embedding.MaxInputTokens, 4096},
-		{"Embedding.Concurrency", cfg.Embedding.Concurrency, 8},
 		{"Preprocessing.Model", cfg.Preprocessing.Model, "env-chat-model"},
 		{"Preprocessing.BaseURL", cfg.Preprocessing.BaseURL, "http://env-chat/v1"},
-		{"Preprocessing.Concurrency", cfg.Preprocessing.Concurrency, 6},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -166,7 +159,6 @@ func TestLoadEnvVarOverrides(t *testing.T) {
 func TestLoadInvalidIntEnvVarIgnored(t *testing.T) {
 	useConfigFile(t)
 	t.Setenv("EMBEDDING_DIMENSIONS", "not-a-number")
-	t.Setenv("EMBEDDING_CONCURRENCY", "also-not-a-number")
 
 	cfg, err := Load()
 	if err != nil {
@@ -174,9 +166,6 @@ func TestLoadInvalidIntEnvVarIgnored(t *testing.T) {
 	}
 	if cfg.Embedding.Dimensions != 768 {
 		t.Errorf("Embedding.Dimensions = %d, want default 768 preserved when env var is unparsable", cfg.Embedding.Dimensions)
-	}
-	if cfg.Embedding.Concurrency != 4 {
-		t.Errorf("Embedding.Concurrency = %d, want default 4 preserved when env var is unparsable", cfg.Embedding.Concurrency)
 	}
 }
 
@@ -306,7 +295,7 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Embedding.Model = "round-trip-model"
-	cfg.Embedding.Concurrency = 12
+	cfg.Sync.Parallel = 7
 	cfg.Qdrant.URL = "http://round-trip-host:6333"
 
 	if err := Save(cfg); err != nil {
@@ -320,8 +309,8 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	if reloaded.Embedding.Model != "round-trip-model" {
 		t.Errorf("Embedding.Model = %q after round-trip, want %q", reloaded.Embedding.Model, "round-trip-model")
 	}
-	if reloaded.Embedding.Concurrency != 12 {
-		t.Errorf("Embedding.Concurrency = %d after round-trip, want 12", reloaded.Embedding.Concurrency)
+	if reloaded.Sync.Parallel != 7 {
+		t.Errorf("Sync.Parallel = %d after round-trip, want 7", reloaded.Sync.Parallel)
 	}
 	if reloaded.Qdrant.URL != "http://round-trip-host:6333" {
 		t.Errorf("Qdrant.URL = %q after round-trip, want %q", reloaded.Qdrant.URL, "http://round-trip-host:6333")
@@ -443,6 +432,17 @@ func TestClampSyncParallel(t *testing.T) {
 	for in, want := range map[int]int{0: DefaultSyncParallel, -3: MinSyncParallel, 1: 1, 6: 6, 50: MaxSyncParallel} {
 		if got := ClampSyncParallel(in); got != want {
 			t.Errorf("ClampSyncParallel(%d) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+// The Sync All picker's value is also each sync's embedding and
+// preprocessing calls at once, within the picker's bounds.
+func TestRequestsPerSyncFollowsThePicker(t *testing.T) {
+	for parallel, want := range map[int]int{0: DefaultSyncParallel, 1: 1, 6: 6, 99: MaxSyncParallel} {
+		cfg := &AppConfig{Sync: SyncConfig{Parallel: parallel}}
+		if got := cfg.RequestsPerSync(); got != want {
+			t.Errorf("RequestsPerSync with parallel %d = %d, want %d", parallel, got, want)
 		}
 	}
 }

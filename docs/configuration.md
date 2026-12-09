@@ -9,7 +9,7 @@ Conduit stores its runtime configuration in `config.json` inside its data direct
 | Locally on Linux | `$XDG_CONFIG_HOME/conduit` (`~/.config/conduit`) |
 | In a container | `/data` (the image's volume) |
 
-`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings, and the Sources page how many sources sync at once; chunking, concurrency and `sources_file_path` are set in the file or by env var.
+`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings, and the Sources page how many sources sync at once; chunking and `sources_file_path` are set in the file or by env var.
 
 The `localhost` URL defaults below become `host.docker.internal` when Conduit runs in a container (detected via `CONDUIT_IN_CONTAINER`, which the Docker image sets, or `/.dockerenv` / `/run/.containerenv`). Defaults only fill fields absent from `config.json`; saved values and env-var overrides always win.
 
@@ -21,8 +21,7 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
     "model": "nomic-embed-text-v2-moe",
     "base_url": "http://localhost:11434/v1",
     "dimensions": 768,
-    "max_input_tokens": 512,
-    "concurrency": 4
+    "max_input_tokens": 512
   },
   "qdrant": {
     "url": "http://localhost:6333",
@@ -41,8 +40,7 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
       "backlog": true, "requirements": true,
       "commit-history": false, "code": false,
       "test-code": false, "documentation": true
-    },
-    "concurrency": 4
+    }
   },
   "search": {
     "pattern_scan_limit": 50000
@@ -160,7 +158,7 @@ How many chunks one `pattern_search` call scans before it stops and reports `"tr
 
 ### `parallel`
 
-How many sources sync at once, `1` to `8`. Default `4`. Every sync counts, whether it was started by **Sync All**, a source's **Sync** button, **Save & sync** or `source_sync trigger`; the rest wait as queued. Each running sync also makes up to `embedding.concurrency` embedding calls at once. Set it with the picker beside **Sync All** on the Sources page; it applies at once, also to syncs already queued.
+How many sources sync at once, `1` to `8`. Default `4`. Every sync counts, whether it was started by **Sync All**, a source's **Sync** button, **Save & sync** or `source_sync trigger`; the rest wait as queued. Each running sync also makes up to the same number of embedding calls at once, and of preprocessing calls when preprocessing is on, so up to `parallel`² calls reach Ollama at once. Set it with the picker beside **Sync All** on the Sources page; it applies at once, also to syncs already queued.
 
 ---
 
@@ -183,10 +181,8 @@ Path to the JSON file where source definitions are persisted. Defaults to `condu
 | `EMBEDDING_BASE_URL` | Overrides `embedding.base_url`. |
 | `EMBEDDING_DIMENSIONS` | Overrides `embedding.dimensions`. |
 | `EMBEDDING_MAX_INPUT_TOKENS` | Overrides `embedding.max_input_tokens`. |
-| `EMBEDDING_CONCURRENCY` | Overrides `embedding.concurrency` — max in-flight embed calls during a sync. Default: `4`. |
 | `PREPROCESSING_MODEL` | Overrides `preprocessing.model`. |
 | `PREPROCESSING_BASE_URL` | Overrides `preprocessing.base_url`. |
-| `PREPROCESSING_CONCURRENCY` | Overrides `preprocessing.concurrency` — max in-flight preprocessing/chat calls during a sync. Default: `4`. |
 | `PATTERN_SCAN_LIMIT` | Overrides `search.pattern_scan_limit` — chunks one `pattern_search` call scans. Default: `50000`, at most `5000000`. |
 | `CONDUIT_HOST` | Address the HTTP server binds to. Default: `127.0.0.1`, or `0.0.0.0` in a container so the port mapping works. Requests must be addressed to `localhost`, `127.0.0.1`, `::1` or this value, and cross-site browser POSTs are rejected (DNS-rebinding/CSRF protection). |
 | `PORT` | HTTP listen port. Default: `8000`. |

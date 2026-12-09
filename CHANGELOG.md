@@ -27,6 +27,7 @@ are indented two spaces.
 
 ### Upgrade notes
 
+- `EMBEDDING_CONCURRENCY` and `PREPROCESSING_CONCURRENCY`, and `embedding.concurrency` and `preprocessing.concurrency` in `config.json`, are removed and ignored: the picker beside **Sync All** now sets each sync's embedding and preprocessing calls at once too. Remove them from your compose file or `.env`, and set `OLLAMA_NUM_PARALLEL` to match the picker.
 - The default Max input tokens is now 512, the limit of `nomic-embed-text-v2-moe`. A setup that never saved the Embedding settings re-embeds its sources on the next sync; one that saved 8192 keeps it, so set it to 512 in Settings → Embedding if you use that model. Saving that change drops the embeddings of every source and every experience memory, and you then re-sync every source.
 
 ### Added
@@ -34,7 +35,7 @@ are indented two spaces.
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
 - The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first with each match's similarity score, in pages of 20. The page also shows the day each experience was stored.
-- A picker beside **Sync All** sets how many sources sync at once, 1 to 8 (default 4). It is saved as `sync.parallel` and applies at once, also to syncs already queued.
+- A picker beside **Sync All** sets how many sources sync at once, 1 to 8 (default 4), and how many embedding and preprocessing calls each of them makes at once. It is saved as `sync.parallel` and applies at once, also to syncs already queued.
 
 ### Changed
 

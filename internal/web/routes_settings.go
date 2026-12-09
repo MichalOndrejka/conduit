@@ -87,7 +87,6 @@ func (s *Server) handleSettingsEmbedding(w http.ResponseWriter, r *http.Request)
 	}
 	old := s.cfg.Embedding
 	ec := embeddingFromForm(r)
-	ec.Concurrency = old.Concurrency // no form field — env-var only, preserve it
 
 	// A change to anything that decides what the vectors are (the model, its
 	// dimensions, the max input tokens that chunk and truncate the text, or
@@ -150,7 +149,6 @@ func (s *Server) handleSettingsQdrant(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSettingsPreprocessing(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	pc := preprocessingFromForm(r)
-	pc.Concurrency = s.cfg.Preprocessing.Concurrency // no form field — env-var only, preserve it
 	s.cfg.Preprocessing = pc
 	if err := config.Save(s.cfg); err != nil {
 		httpError(w, err)
