@@ -5,20 +5,22 @@
   <h1 class="text-2xl font-semibold text-white mt-2">Vector map {{template "tip" "Scroll to pan, Ctrl+scroll to zoom. Click a legend entry to hide or show its points; press and drag across entries to hide or show several at once."}}</h1>
 </div>
 
-<div class="mb-4 flex items-center gap-2 border-b border-slate-800" role="tablist" aria-label="Projection">
-  <button type="button" role="tab" data-method="pca" aria-selected="true"
-          class="map-tab px-4 py-2 text-sm font-medium border-b-2 border-violet-500 text-white">Linear</button>
-  <button type="button" role="tab" data-method="umap" aria-selected="false"
-          class="map-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white">Clusters</button>
-  {{template "tip" "Linear lays the vectors along their two widest directions: instant, but different topics often overlap. Clusters (UMAP) places each vector next to the ones most similar in meaning, so topics form separate groups; the distance between groups means little. It takes a few seconds the first time, then stays until a sync changes the data."}}
-</div>
-
 <div id="map-error" class="hidden mb-4 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300"></div>
 <div id="qdrant-warning" class="hidden mb-4 rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-sm text-amber-300">
   <span class="font-medium">Qdrant is unreachable</span> — vector data can't be loaded right now.
   <span id="qdrant-warning-detail" class="text-amber-400/80"></span>
 </div>
-<div id="card" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+<div id="map-tabs" class="tabs" role="tablist" aria-label="Projection">
+  <label class="tab">
+    <input type="radio" name="MapMethod" value="pca" class="map-method sr-only" checked>
+    Linear
+  </label>
+  <label class="tab">
+    <input type="radio" name="MapMethod" value="umap" class="map-method sr-only">
+    Clusters
+  </label>
+</div>
+<div id="card" class="tab-panel p-4">
   <div class="flex flex-col md:flex-row gap-4">
     <div class="flex-1 min-w-0">
       <div id="plotWrap" class="relative overflow-scroll rounded-xl border border-slate-800 bg-slate-950/40" style="height:70vh">
@@ -249,18 +251,8 @@ function load(want) {
   });
 }
 
-for (const tab of document.querySelectorAll('.map-tab')) {
-  tab.addEventListener('click', () => {
-    for (const t of document.querySelectorAll('.map-tab')) {
-      const on = t === tab;
-      t.setAttribute('aria-selected', String(on));
-      t.classList.toggle('border-violet-500', on);
-      t.classList.toggle('text-white', on);
-      t.classList.toggle('border-transparent', !on);
-      t.classList.toggle('text-slate-400', !on);
-    }
-    if (tab.dataset.method !== method) load(tab.dataset.method);
-  });
+for (const radio of document.querySelectorAll('.map-method')) {
+  radio.addEventListener('change', () => { if (radio.checked && radio.value !== method) load(radio.value); });
 }
 
 function setHidden(name, hide) {
@@ -306,6 +298,7 @@ legend.addEventListener('click', e => {
 function render(pts) {
   if (!pts.length) {
     document.getElementById('card').classList.add('hidden');
+    document.getElementById('map-tabs').classList.add('hidden');
     document.getElementById('empty').classList.remove('hidden');
     return;
   }

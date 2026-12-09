@@ -222,9 +222,7 @@ function applyStatus(list) {
     const errBox = card.querySelector('[data-error]');
     if (s.sync_error) {
       errBox.textContent = 'Sync failed' + (s.sync_error_phase ? ' during ' + s.sync_error_phase : '') + ': ' + (s.sync_error_hint || s.sync_error);
-      errBox.title = errBox.textContent + (s.sync_error_hint ? '
-
-Details: ' + s.sync_error : '');
+      errBox.title = errBox.textContent + (s.sync_error_hint ? '\n\nDetails: ' + s.sync_error : '');
       errBox.classList.remove('hidden');
     } else {
       errBox.classList.add('hidden');
