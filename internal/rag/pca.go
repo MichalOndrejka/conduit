@@ -1,8 +1,6 @@
-// PCA projection for the vector map — replaces scikit-learn/umap-learn from
-// the Python app (the single heaviest dependency tree there). Top-2 principal
-// components via power iteration with deflation: exact enough for a 2D
-// scatter, ~80 lines, zero dependencies. UMAP is intentionally dropped (no Go
-// implementation exists).
+// PCA projection for the vector map's Linear view (umap.go draws its
+// Clusters view). Top-2 principal components via power iteration with
+// deflation: exact enough for a 2D scatter, and instant.
 package rag
 
 import "math"

@@ -5,6 +5,15 @@
   <h1 class="text-2xl font-semibold text-white mt-2">Vector map {{template "tip" "Scroll to pan, Ctrl+scroll to zoom. Click a legend entry to hide or show its points; press and drag across entries to hide or show several at once."}}</h1>
 </div>
 
+<div class="mb-4 flex items-center gap-2 border-b border-slate-800" role="tablist" aria-label="Projection">
+  <button type="button" role="tab" data-method="pca" aria-selected="true"
+          class="map-tab px-4 py-2 text-sm font-medium border-b-2 border-violet-500 text-white">Linear</button>
+  <button type="button" role="tab" data-method="umap" aria-selected="false"
+          class="map-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white">Clusters</button>
+  {{template "tip" "Linear lays the vectors along their two widest directions: instant, but different topics often overlap. Clusters (UMAP) places each vector next to the ones most similar in meaning, so topics form separate groups; the distance between groups means little. It takes a few seconds the first time, then stays until a sync changes the data."}}
+</div>
+
+<div id="map-error" class="hidden mb-4 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300"></div>
 <div id="qdrant-warning" class="hidden mb-4 rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-sm text-amber-300">
   <span class="font-medium">Qdrant is unreachable</span> — vector data can't be loaded right now.
   <span id="qdrant-warning-detail" class="text-amber-400/80"></span>
@@ -95,10 +104,22 @@ function escapeHtml(s) {
 const VB_W = 800, VB_H = 520;
 const MIN_ZOOM = 1, MAX_ZOOM = 6;
 let zoom = 1, baseW = 0, baseH = 0;
+// A point's radius and hover outline in screen pixels at zoom 1. Zooming
+// spreads the points apart but keeps them this size on screen.
+const POINT_R = 4, POINT_STROKE = 1.5;
 
 const plotWrap = document.getElementById('plotWrap');
 const svg = document.getElementById('plot');
 const tooltip = document.getElementById('tooltip');
+
+// sizePoints keeps every point, and the outline of the one hovered, the
+// same size on screen at the current zoom.
+function sizePoints() {
+  for (const c of svg.querySelectorAll('circle')) {
+    c.setAttribute('r', POINT_R / zoom);
+    if (c.hasAttribute('stroke-width')) c.setAttribute('stroke-width', POINT_STROKE / zoom);
+  }
+}
 
 // Zoom while keeping the point under (ax, ay) — container-relative
 // coordinates — fixed on screen, so zooming feels anchored to the cursor.
@@ -113,6 +134,7 @@ function applyZoom(target, ax, ay) {
   zoom = target;
   svg.setAttribute('width', baseW * zoom);
   svg.setAttribute('height', baseH * zoom);
+  sizePoints();
   plotWrap.scrollLeft = newScrollLeft;
   plotWrap.scrollTop = newScrollTop;
 }
@@ -169,22 +191,119 @@ const loading = document.getElementById('mapLoading');
   }
 })();
 
-fetch('/api/map-data?kind={{.Kind}}').then(r => {
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
-}).catch(err => {
-  loading.remove();
-  document.getElementById('qdrant-warning-detail').textContent = `(${err.message})`;
-  document.getElementById('qdrant-warning').classList.remove('hidden');
-  return null;
-}).then(data => {
-  if (!data) return;
-  loading.remove();
-  const pts = data.points || [];
-  if (data.qdrant_error) {
-    document.getElementById('qdrant-warning-detail').textContent = `(${data.qdrant_error})`;
-    document.getElementById('qdrant-warning').classList.remove('hidden');
+const ns = 'http://www.w3.org/2000/svg';
+const mapError = document.getElementById('map-error');
+const legend = document.getElementById('legend');
+legend.style.userSelect = 'none';
+
+let method = 'pca';     // the view shown: 'pca' (Linear) or 'umap' (Clusters)
+const loaded = {};      // method -> points, once loaded
+const hidden = new Set(); // sources hidden from the legend, across views
+let groups = {};        // source -> its points' <g>
+
+// showLoading shows the loading animation over the part of the plot in
+// view (zoomed in, that may be scrolled), hiding the view it replaces.
+function showLoading(on) {
+  loading.style.display = on ? '' : 'none';
+  svg.style.visibility = on ? 'hidden' : '';
+  if (on) {
+    Object.assign(loading.style, {
+      top: plotWrap.scrollTop + 'px', left: plotWrap.scrollLeft + 'px',
+      width: plotWrap.clientWidth + 'px', height: plotWrap.clientHeight + 'px',
+      right: 'auto', bottom: 'auto',
+    });
   }
+}
+
+function showQdrantWarning(detail) {
+  document.getElementById('qdrant-warning-detail').textContent = `(${detail})`;
+  document.getElementById('qdrant-warning').classList.remove('hidden');
+}
+
+// load shows method's view: at once when already loaded; else it asks the
+// server, and for Clusters asks again every second while it computes.
+function load(want) {
+  method = want;
+  mapError.classList.add('hidden');
+  if (loaded[want]) { render(loaded[want]); return; }
+  showLoading(true);
+  fetch(`/api/map-data?kind={{.Kind}}&method=${want}`).then(r => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }).then(data => {
+    if (method !== want) return; // the other tab was picked meanwhile
+    if (data.status === 'computing') { setTimeout(() => { if (method === want) load(want); }, 1000); return; }
+    showLoading(false);
+    if (data.qdrant_error) showQdrantWarning(data.qdrant_error);
+    if (data.error) {
+      mapError.textContent = `The Clusters view couldn't be computed: ${data.error}`;
+      mapError.classList.remove('hidden');
+      return;
+    }
+    loaded[want] = data.points || [];
+    render(loaded[want]);
+  }).catch(err => {
+    if (method !== want) return;
+    showLoading(false);
+    showQdrantWarning(err.message);
+  });
+}
+
+for (const tab of document.querySelectorAll('.map-tab')) {
+  tab.addEventListener('click', () => {
+    for (const t of document.querySelectorAll('.map-tab')) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.classList.toggle('border-violet-500', on);
+      t.classList.toggle('text-white', on);
+      t.classList.toggle('border-transparent', !on);
+      t.classList.toggle('text-slate-400', !on);
+    }
+    if (tab.dataset.method !== method) load(tab.dataset.method);
+  });
+}
+
+function setHidden(name, hide) {
+  if (hide) hidden.add(name); else hidden.delete(name);
+  if (groups[name]) groups[name].style.display = hide ? 'none' : '';
+  const item = legend.querySelector(`[data-source="${CSS.escape(name)}"]`);
+  if (!item) return;
+  item.style.opacity = hide ? '0.4' : '';
+  item.querySelector('[data-label]').style.textDecoration = hide ? 'line-through' : '';
+  item.setAttribute('aria-pressed', String(!hide));
+}
+
+// Legend: click an entry to hide its source's points, again to show them.
+// Press and drag across entries to apply the same to each one passed over:
+// the first entry's new state (hidden or shown) is what the drag paints.
+let paint = null; // while dragging: true hides, false shows
+const itemAt = (x, y) => document.elementFromPoint(x, y)?.closest('#legend [data-source]');
+legend.addEventListener('pointerdown', e => {
+  const item = e.target.closest('[data-source]');
+  if (!item || e.button !== 0) return;
+  e.preventDefault(); // no text selection or focus ring while dragging
+  paint = !hidden.has(item.dataset.source);
+  setHidden(item.dataset.source, paint);
+});
+// pointermove + elementFromPoint rather than pointerenter: touch input
+// keeps sending events to the entry the drag started on.
+document.addEventListener('pointermove', e => {
+  if (paint === null) return;
+  const item = itemAt(e.clientX, e.clientY);
+  if (item && hidden.has(item.dataset.source) !== paint) setHidden(item.dataset.source, paint);
+});
+const endPaint = () => { paint = null; };
+document.addEventListener('pointerup', endPaint);
+document.addEventListener('pointercancel', endPaint);
+// Keyboard: Enter/Space on a focused entry toggles it (pointer clicks are
+// handled on pointerdown above, so ignore their click events).
+legend.addEventListener('click', e => {
+  const item = e.target.closest('[data-source]');
+  if (item && e.detail === 0) setHidden(item.dataset.source, !hidden.has(item.dataset.source));
+});
+
+// render draws pts, replacing the view shown before.
+function render(pts) {
   if (!pts.length) {
     document.getElementById('card').classList.add('hidden');
     document.getElementById('empty').classList.remove('hidden');
@@ -202,27 +321,13 @@ fetch('/api/map-data?kind={{.Kind}}').then(r => {
   sourceNames.forEach((name, i) => { sourceColors[name] = colorFor(i, sourceNames.length); });
 
   // One <g> per source, so a legend entry hides or shows its points at once.
-  const ns = 'http://www.w3.org/2000/svg';
-  const groups = {};
+  for (const g of Object.values(groups)) g.remove();
+  groups = {};
   for (const name of sourceNames) {
     groups[name] = document.createElementNS(ns, 'g');
     svg.appendChild(groups[name]);
   }
-
-  // Legend: click an entry to hide its source's points, again to show them.
-  // Press and drag across entries to apply the same to each one passed over:
-  // the first entry's new state (hidden or shown) is what the drag paints.
-  const legend = document.getElementById('legend');
-  legend.style.userSelect = 'none';
-  const hidden = new Set();
-  function setHidden(name, hide) {
-    if (hide) hidden.add(name); else hidden.delete(name);
-    groups[name].style.display = hide ? 'none' : '';
-    const item = legend.querySelector(`[data-source="${CSS.escape(name)}"]`);
-    item.style.opacity = hide ? '0.4' : '';
-    item.querySelector('[data-label]').style.textDecoration = hide ? 'line-through' : '';
-    item.setAttribute('aria-pressed', String(!hide));
-  }
+  legend.replaceChildren();
   for (const name of sourceNames) {
     const el = document.createElement('button');
     el.type = 'button';
@@ -233,46 +338,24 @@ fetch('/api/map-data?kind={{.Kind}}').then(r => {
     el.innerHTML = `<span style="background:${sourceColors[name]}" class="inline-block h-2.5 w-2.5 rounded-full shrink-0"></span><span data-label class="truncate">${escapeHtml(name)}</span>`;
     legend.appendChild(el);
   }
-  let paint = null; // while dragging: true hides, false shows
-  const itemAt = (x, y) => document.elementFromPoint(x, y)?.closest('#legend [data-source]');
-  legend.addEventListener('pointerdown', e => {
-    const item = e.target.closest('[data-source]');
-    if (!item || e.button !== 0) return;
-    e.preventDefault(); // no text selection or focus ring while dragging
-    paint = !hidden.has(item.dataset.source);
-    setHidden(item.dataset.source, paint);
-  });
-  // pointermove + elementFromPoint rather than pointerenter: touch input
-  // keeps sending events to the entry the drag started on.
-  document.addEventListener('pointermove', e => {
-    if (paint === null) return;
-    const item = itemAt(e.clientX, e.clientY);
-    if (item && hidden.has(item.dataset.source) !== paint) setHidden(item.dataset.source, paint);
-  });
-  const endPaint = () => { paint = null; };
-  document.addEventListener('pointerup', endPaint);
-  document.addEventListener('pointercancel', endPaint);
-  // Keyboard: Enter/Space on a focused entry toggles it (pointer clicks are
-  // handled on pointerdown above, so ignore their click events).
-  legend.addEventListener('click', e => {
-    const item = e.target.closest('[data-source]');
-    if (item && e.detail === 0) setHidden(item.dataset.source, !hidden.has(item.dataset.source));
-  });
+  for (const name of sourceNames) if (hidden.has(name)) setHidden(name, true);
 
   // Fit the plot to the available width at zoom 1; zooming scales up from there.
-  baseW = plotWrap.clientWidth;
-  baseH = baseW * (VB_H / VB_W);
-  svg.setAttribute('width', baseW * zoom);
-  svg.setAttribute('height', baseH * zoom);
+  if (!baseW) {
+    baseW = plotWrap.clientWidth;
+    baseH = baseW * (VB_H / VB_W);
+    svg.setAttribute('width', baseW * zoom);
+    svg.setAttribute('height', baseH * zoom);
+  }
 
   for (const p of pts) {
     const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', sx(p.x)); c.setAttribute('cy', sy(p.y)); c.setAttribute('r', 4);
+    c.setAttribute('cx', sx(p.x)); c.setAttribute('cy', sy(p.y)); c.setAttribute('r', POINT_R / zoom);
     c.setAttribute('fill', sourceColors[p.source]); c.setAttribute('fill-opacity', '0.75');
     c.classList.add('cursor-pointer');
     c.addEventListener('mouseenter', (e) => {
       c.setAttribute('stroke', '#fff');
-      c.setAttribute('stroke-width', '1.5');
+      c.setAttribute('stroke-width', POINT_STROKE / zoom);
       tooltip.innerHTML = `
         <div class="flex items-center gap-1.5 font-medium text-slate-100">
           <span style="background:${sourceColors[p.source]}" class="inline-block h-2 w-2 rounded-full shrink-0"></span>
@@ -291,6 +374,8 @@ fetch('/api/map-data?kind={{.Kind}}').then(r => {
     });
     groups[p.source].appendChild(c);
   }
-});
+}
+
+load('pca');
 </script>
 {{end}}

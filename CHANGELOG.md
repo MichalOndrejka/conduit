@@ -32,13 +32,15 @@ are indented two spaces.
 
 ### Added
 
+- The vector map has a **Clusters** view beside **Linear**: a UMAP projection that places each vector next to the ones most similar in meaning, so topics form separate groups. It is computed in the background on the first visit, with the loading animation, and kept until a sync changes the data.
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
-- The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first with each match's similarity score, in pages of 20. The page also shows the day each experience was stored.
+- The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first, in pages of 20. The page also shows the day each experience was stored.
 - A picker beside **Sync All** sets how many sources sync at once, 1 to 8 (default 4), and how many embedding and preprocessing calls each of them makes at once. It is saved as `sync.parallel` and applies at once, also to syncs already queued.
 
 ### Changed
 
+- The vector map samples each source's vectors at random (with Qdrant 1.11 or later) instead of taking the first 200 by ID, so a large source is shown fairly. Both views show the same sample.
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
 - Changing Max input tokens, in Settings or with `EMBEDDING_MAX_INPUT_TOKENS`, now drops the embeddings of every source and every experience memory and marks the sources for re-index, as changing the model or dimensions does. Before, the old embeddings stayed and the sources list didn't show they needed a re-sync.
 - Saving a change to the embedding base URL, model, dimensions or max input tokens in Settings now asks for confirmation first, because it drops every source embedding and experience memory.
@@ -47,6 +49,7 @@ are indented two spaces.
 
 ### Fixed
 
+- Zooming in on the vector map no longer enlarges the points until they cover each other: they keep their size and spread apart.
 - Repository files saved in UTF-16, UTF-32 or a legacy code page (such as Windows-1250, Windows-1251 or Shift_JIS) are now read and indexed instead of being skipped as binary. Each file's encoding is detected on its own, from its content.
 - The default Max input tokens was 8192, but `nomic-embed-text-v2-moe` accepts only 512, so long chunks failed to embed.
 - Lowering Max input tokens in Settings now takes effect on the next sync; before, chunks kept their old size until a restart and were cut short when embedded.

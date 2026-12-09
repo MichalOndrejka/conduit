@@ -62,6 +62,7 @@ type Server struct {
 	tools   []string        // registered MCP tools: every one gets a chart row, called or not
 	events  *broker         // signals open /events streams (see events.go)
 	counts  *vectorCounts   // cached per-source vector counts
+	maps    *vectorMaps     // the vector map's samples and Clusters jobs
 
 	indexTmpl         *template.Template
 	itemsTmpl         *template.Template
@@ -103,6 +104,7 @@ func NewServer(
 		secrets:           secretsStore,
 		sync:              syncSvc,
 		health:            healthMon,
+		maps:              newVectorMaps(),
 		indexTmpl:         page("index.html"),
 		itemsTmpl:         page("items.html"),
 		experienceTmpl:    page("experience.html"),
@@ -167,7 +169,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /credentials/{name}/edit", s.handleCredentialEdit)
 	mux.HandleFunc("POST /credentials/{name}/delete", s.handleCredentialDelete)
 
-	// Vector map (PCA) — reached from the Sources page
+	// Vector map (Linear and Clusters views) — reached from the Sources page
 	mux.HandleFunc("GET /map", s.handleMap)
 	mux.HandleFunc("GET /api/map-data", s.handleMapData)
 

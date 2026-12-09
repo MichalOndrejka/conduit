@@ -12,7 +12,7 @@
   <input type="search" name="q" value="{{.Query}}" placeholder="Search experiences by meaning" aria-label="Search experiences"
          class="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
   <button type="submit" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Search</button>
-  {{template "tip" "Finds the experiences whose situation is closest in meaning to your words, best match first, as experience_retrieve does for agents. The score is the similarity, up to 1. Without a search the newest come first."}}
+  {{template "tip" "Finds the experiences whose situation is closest in meaning to your words, best match first, as experience_retrieve does for agents. Without a search the newest come first."}}
 </form>
 
 {{if .Error}}
@@ -29,9 +29,9 @@
       <div class="min-w-0">
         <div class="text-sm font-medium text-white mb-1">{{.Situation}}</div>
         <div class="text-sm text-slate-300">{{.Guidance}}</div>
-        {{if or $.Query .Date}}
+        {{if .Date}}
         <div class="text-xs text-slate-500 mt-2 tabular-nums">
-          {{if $.Query}}Score {{printf "%.3f" .Score}}{{if .Date}} &middot; {{end}}{{end}}{{.Date}}
+          {{.Date}}
         </div>
         {{end}}
       </div>

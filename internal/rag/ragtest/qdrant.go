@@ -303,12 +303,34 @@ func (q *Qdrant) Handler() http.Handler {
 	})
 	handle("POST /collections/{name}/points/query", func(w http.ResponseWriter, r *http.Request, col map[string]*Point, _ string) {
 		var body struct {
-			Query  []float32 `json:"query"`
-			Limit  int       `json:"limit"`
-			Offset int       `json:"offset"`
-			Filter *filter   `json:"filter"`
+			Query      json.RawMessage `json:"query"`
+			Limit      int             `json:"limit"`
+			Offset     int             `json:"offset"`
+			Filter     *filter         `json:"filter"`
+			WithVector bool            `json:"with_vector"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		var sample struct {
+			Sample string `json:"sample"`
+		}
+		if json.Unmarshal(body.Query, &sample) == nil && sample.Sample == "random" {
+			// Random sampling: matching points in map order, which Go
+			// randomizes.
+			points := []map[string]any{}
+			for id, p := range col {
+				if len(points) < body.Limit && body.Filter.matches(p.Payload) {
+					pt := map[string]any{"id": id, "payload": p.Payload}
+					if body.WithVector {
+						pt["vector"] = p.Vector
+					}
+					points = append(points, pt)
+				}
+			}
+			writeJSON(w, map[string]any{"result": map[string]any{"points": points}})
+			return
+		}
+		var query []float32
+		_ = json.Unmarshal(body.Query, &query)
 		type scored struct {
 			id    string
 			score float64
@@ -316,7 +338,7 @@ func (q *Qdrant) Handler() http.Handler {
 		var hits []scored
 		for id, p := range col {
 			if body.Filter.matches(p.Payload) {
-				hits = append(hits, scored{id, cosine(body.Query, p.Vector)})
+				hits = append(hits, scored{id, cosine(query, p.Vector)})
 			}
 		}
 		sort.Slice(hits, func(i, j int) bool {

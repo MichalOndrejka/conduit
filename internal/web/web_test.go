@@ -36,6 +36,8 @@ type fakeQdrant struct {
 	scroll      map[string][]map[string]any // collection -> points returned verbatim
 	query       map[string][]map[string]any // collection -> scored points a query returns verbatim
 	failScroll  bool                        // answer scrolls with HTTP 500
+	failQuery   bool                        // answer queries with HTTP 400, as a Qdrant without random sampling
+	queryCalls  int                         // queries answered
 	count       map[string]int              // collection -> points/count() response
 
 	deleteFilterCalls []string // collections DeleteByFilter was called against
@@ -95,7 +97,11 @@ func (q *fakeQdrant) handler() http.HandlerFunc {
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/scroll") && q.failScroll:
 			http.Error(w, `{"status":{"error":"scroll down"}}`, http.StatusInternalServerError)
 
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/query") && q.failQuery:
+			http.Error(w, `{"status":{"error":"unknown query variant"}}`, http.StatusBadRequest)
+
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/query"):
+			q.queryCalls++
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"result": map[string]any{"points": q.query[collOf("/points/query")]},
 			})

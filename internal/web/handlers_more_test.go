@@ -135,7 +135,7 @@ func TestHandleExperienceBrowsesNewestFirstWithPages(t *testing.T) {
 	}
 }
 
-func TestHandleExperienceSearchShowsScoresAndKeepsQuery(t *testing.T) {
+func TestHandleExperienceSearchShowsMatchesAndKeepsQuery(t *testing.T) {
 	h := newHarness(t)
 	var points []map[string]any
 	for i := range memory.PageSize + 1 {
@@ -146,8 +146,11 @@ func TestHandleExperienceSearchShowsScoresAndKeepsQuery(t *testing.T) {
 	h.qd.mu.Unlock()
 
 	body := bodyString(t, h.get("/experience?q=git+%26+rebase"))
-	if !strings.Contains(body, "Score 0.900") || !strings.Contains(body, "git case 00") {
-		t.Error("search results or their scores missing")
+	if !strings.Contains(body, "git case 00") {
+		t.Error("search results missing")
+	}
+	if strings.Contains(body, "Score") || strings.Contains(body, "0.900") {
+		t.Error("a match shows its score; only its date should show")
 	}
 	if !strings.Contains(body, `value="git &amp; rebase"`) {
 		t.Error("the search box doesn't keep the query")
@@ -322,7 +325,7 @@ func TestHandleMapPageRendersExperienceKind(t *testing.T) {
 func TestHandleMapDataExperienceKindDecodesNamedVectors(t *testing.T) {
 	h := newHarness(t)
 	h.qd.mu.Lock()
-	h.qd.scroll[models.CollectionExperience] = []map[string]any{
+	h.qd.query[models.CollectionExperience] = []map[string]any{
 		{"id": "e1", "vector": map[string]any{"default": []float32{0.1, 0.2, 0.3}}, "payload": map[string]any{"text": "a situation"}},
 	}
 	h.qd.mu.Unlock()

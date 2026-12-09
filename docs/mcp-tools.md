@@ -159,7 +159,7 @@ experience_remember(situation="Deploying to staging", guidance="Always run the D
 → { "status": "stored", "entry_id": "abc123..." }
 ```
 
-`stored` means Qdrant has written the entry. The **Experience** page lists every entry newest first, 20 per page, up to the newest 1000. Its search box finds entries by meaning, as `experience_retrieve` does, best match first with its similarity score, and reaches every entry.
+`stored` means Qdrant has written the entry. The **Experience** page lists every entry newest first, 20 per page, up to the newest 1000. Its search box finds entries by meaning, as `experience_retrieve` does, best match first, and reaches every entry.
 
 ---
 
