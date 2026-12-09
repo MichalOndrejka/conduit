@@ -299,7 +299,8 @@ func blobDiff(fromPath, toPath, oldText, newText, changeType string) (string, er
 	return text + "\n", nil
 }
 
-// isBinary reports whether blob content isn't diffable text.
+// isBinary reports whether blob content isn't diffable text: after textOf,
+// only binary content still holds a zero byte or invalid UTF-8.
 func isBinary(s string) bool {
 	return strings.IndexByte(s, 0) >= 0 || !utf8.ValidString(s)
 }
@@ -314,7 +315,7 @@ func (a *APISource) blobText(ctx context.Context, client *http.Client, repoBase,
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	return textOf(data), nil
 }
 
 // errRetryable marks a getRaw failure worth retrying (network error, 429,

@@ -46,6 +46,7 @@ are indented two spaces.
 
 ### Fixed
 
+- Repository files saved in UTF-16, UTF-32 or a legacy code page (such as Windows-1250, Windows-1251 or Shift_JIS) are now read and indexed instead of being skipped as binary. Each file's encoding is detected on its own, from its content.
 - The default Max input tokens was 8192, but `nomic-embed-text-v2-moe` accepts only 512, so long chunks failed to embed.
 - Lowering Max input tokens in Settings now takes effect on the next sync; before, chunks kept their old size until a restart and were cut short when embedded.
 - If Settings couldn't drop the old embeddings after an embedding change (for example, Qdrant was unreachable), it reported them as dropped and never tried again. It now shows an error, keeps the sources marked for re-index, and retries on the next save or restart.
