@@ -46,6 +46,12 @@ type Service struct {
 	running sync.WaitGroup
 	closing bool
 
+	// slots caps how many syncs run at once across the whole service: every
+	// batch, a single source's sync and the sync after saving a source all
+	// take one, so starting a sync while others run never exceeds the cap.
+	// The cap is cfg.Sync.Parallel, changed with SetParallel.
+	slots *limiter
+
 	stats *stats.Recorder // nil: sync runs aren't recorded
 }
 
@@ -67,6 +73,7 @@ func New(
 		indexer: indexer, progress: progress, control: control,
 		inflight: map[string]bool{},
 		root:     root, stopAll: stopAll,
+		slots: newLimiter(config.ClampSyncParallel(cfg.Sync.Parallel)),
 	}
 }
 
@@ -101,9 +108,41 @@ func (s *Service) IsSyncing(sourceID string) bool {
 	return s.inflight[sourceID]
 }
 
-// Sync runs the full pipeline for one source. Mirrors SyncService.sync.
-// A no-op if a sync for this source is already running.
+// acquire waits for a sync slot. It reports false if ctx ends or the
+// service shuts down first.
+func (s *Service) acquire(ctx context.Context) bool { return s.slots.acquire(ctx, s.root.Done()) }
+
+func (s *Service) release() { s.slots.release() }
+
+// Parallel is how many sources sync at once.
+func (s *Service) Parallel() int { return s.slots.getLimit() }
+
+// SetParallel changes how many sources sync at once, clamped to
+// config.MinSyncParallel…MaxSyncParallel. Raising it starts queued syncs at
+// once; lowering it lets running syncs finish.
+func (s *Service) SetParallel(n int) { s.slots.setLimit(config.ClampSyncParallel(n)) }
+
+// Sync runs the full pipeline for one source once a sync slot is free,
+// showing it as queued while it waits. A no-op if a sync for this source is
+// already running.
 func (s *Service) Sync(ctx context.Context, sourceID string) {
+	if s.IsSyncing(sourceID) {
+		log.Printf("sync already running for source %s — ignoring duplicate request", sourceID)
+		return
+	}
+	if !s.slots.tryAcquire() {
+		s.progress.Set(sourceID, models.SyncProgress{Phase: PhaseQueued})
+		if !s.acquire(ctx) {
+			s.progress.Clear(sourceID)
+			return
+		}
+	}
+	defer s.release()
+	s.run(ctx, sourceID)
+}
+
+// run is Sync once it holds a slot.
+func (s *Service) run(ctx context.Context, sourceID string) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -435,15 +474,11 @@ func isCancelled(err error) bool {
 	return errors.Is(err, syncctl.ErrSyncCancelled) || errors.Is(err, context.Canceled)
 }
 
-// maxConcurrentSyncs caps how many sources sync simultaneously, preventing
-// the embedding endpoint and external APIs from being overloaded when the
-// user selects many sources at once.
-const maxConcurrentSyncs = 4
-
 // PhaseQueued is the progress phase of a source waiting for a sync slot.
 const PhaseQueued = "queued"
 
-// SyncSelected syncs the given source IDs in parallel, capped at maxConcurrentSyncs.
+// SyncSelected syncs the given source IDs in parallel, in order, sharing the
+// service's slots (Parallel) with every other sync.
 // Sources of the batch that read the same repository archive (a Source Code
 // and a Test Code source of one repository, branch and credential) share a
 // single download, deleted when the batch ends.
@@ -459,15 +494,25 @@ func (s *Service) SyncSelected(ctx context.Context, ids []string) {
 	archives := sources.NewArchiveCache()
 	defer archives.Close()
 	ctx = sources.WithArchiveCache(ctx, archives)
-	sem := make(chan struct{}, maxConcurrentSyncs)
 	var wg sync.WaitGroup
-	for _, id := range ids {
+	for i, id := range ids {
+		if s.IsSyncing(id) {
+			continue // its running sync keeps its slot and its progress
+		}
+		if !s.acquire(ctx) {
+			// Shutting down: the rest never start.
+			for _, rest := range ids[i:] {
+				if !s.IsSyncing(rest) {
+					s.progress.Clear(rest)
+				}
+			}
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(id string) {
 			defer wg.Done()
-			defer func() { <-sem }()
-			s.Sync(ctx, id)
+			defer s.release()
+			s.run(ctx, id)
 		}(id)
 	}
 	wg.Wait()

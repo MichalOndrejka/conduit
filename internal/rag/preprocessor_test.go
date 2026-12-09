@@ -24,7 +24,7 @@ func testPreprocessor(t *testing.T, chatHandler http.HandlerFunc, concurrency in
 	cfg.Preprocessing.Enabled = true
 	cfg.Preprocessing.BaseURL = srv.URL
 	cfg.Preprocessing.Model = "llama3.2:3b"
-	cfg.Preprocessing.Concurrency = concurrency
+	cfg.Sync.Parallel = concurrency
 	cfg.Chunking.MaxChunkSize = 2000
 	cfg.Chunking.Overlap = 200
 	cfg.Embedding.MaxInputTokens = 8192
@@ -138,7 +138,7 @@ func TestPreprocessChunksLargeDocumentsBeforeSummarizing(t *testing.T) {
 	cfg.Preprocessing.Enabled = true
 	cfg.Preprocessing.BaseURL = srv.URL
 	cfg.Preprocessing.Model = "llama3.2:3b"
-	cfg.Preprocessing.Concurrency = 4
+	cfg.Sync.Parallel = 4
 	cfg.Chunking.MaxChunkSize = 250
 	cfg.Chunking.Overlap = 30
 	cfg.Embedding.MaxInputTokens = 8192

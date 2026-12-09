@@ -8,9 +8,18 @@
   </div>
 </div>
 
-{{if not .Entries}}
+<form method="get" action="/experience" class="flex items-center gap-2 mb-6" role="search">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Search experiences by meaning" aria-label="Search experiences"
+         class="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+  <button type="submit" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Search</button>
+  {{template "tip" "Finds the experiences whose situation is closest in meaning to your words, best match first, as experience_retrieve does for agents. Without a search the newest come first."}}
+</form>
+
+{{if .Error}}
+<div class="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300 mb-6">{{.Error}}</div>
+{{else if not .Entries}}
 <div class="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-slate-400">
-  No experience entries stored yet.
+  {{if .Query}}No experiences match this search.{{else if gt .Page 1}}No experiences on this page.{{else}}No experience entries stored yet.{{end}}
 </div>
 {{else}}
 <div class="space-y-3">
@@ -20,6 +29,11 @@
       <div class="min-w-0">
         <div class="text-sm font-medium text-white mb-1">{{.Situation}}</div>
         <div class="text-sm text-slate-300">{{.Guidance}}</div>
+        {{if .Date}}
+        <div class="text-xs text-slate-500 mt-2 tabular-nums">
+          {{.Date}}
+        </div>
+        {{end}}
       </div>
       {{if .ID}}
       <form method="post" action="/experience/{{.ID}}/delete" onsubmit="return confirm('Delete this experience?')">
@@ -30,11 +44,19 @@
   </div>
   {{end}}
 </div>
-{{if .NextOffset}}
-<div class="mt-6">
-  <a href="/experience?offset={{.NextOffset}}"
-     class="inline-block rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Next page &rarr;</a>
-</div>
 {{end}}
+
+{{if or .PrevPage .NextPage}}
+<nav class="mt-6 flex items-center gap-3" aria-label="Pages">
+  {{if .PrevPage}}
+  <a href="/experience?{{if .Query}}q={{.Query}}&amp;{{end}}page={{.PrevPage}}"
+     class="inline-block rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">&larr; Previous</a>
+  {{end}}
+  <span class="text-sm text-slate-400">Page {{.Page}}</span>
+  {{if .NextPage}}
+  <a href="/experience?{{if .Query}}q={{.Query}}&amp;{{end}}page={{.NextPage}}"
+     class="inline-block rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Next &rarr;</a>
+  {{end}}
+</nav>
 {{end}}
 {{end}}

@@ -9,7 +9,7 @@ Conduit stores its runtime configuration in `config.json` inside its data direct
 | Locally on Linux | `$XDG_CONFIG_HOME/conduit` (`~/.config/conduit`) |
 | In a container | `/data` (the image's volume) |
 
-`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings; chunking, concurrency and `sources_file_path` are set in the file or by env var.
+`CONDUIT_DATA_DIR` overrides the directory, and `CONDUIT_CONFIG` the config file alone. The folder Conduit is started from doesn't matter; the startup log names the config file and data directory in use. The **Settings** page in the web UI edits the embedding, Qdrant, preprocessing and search settings, and the Sources page how many sources sync at once; chunking and `sources_file_path` are set in the file or by env var.
 
 The `localhost` URL defaults below become `host.docker.internal` when Conduit runs in a container (detected via `CONDUIT_IN_CONTAINER`, which the Docker image sets, or `/.dockerenv` / `/run/.containerenv`). Defaults only fill fields absent from `config.json`; saved values and env-var overrides always win.
 
@@ -21,8 +21,7 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
     "model": "nomic-embed-text-v2-moe",
     "base_url": "http://localhost:11434/v1",
     "dimensions": 768,
-    "max_input_tokens": 512,
-    "concurrency": 4
+    "max_input_tokens": 512
   },
   "qdrant": {
     "url": "http://localhost:6333",
@@ -41,11 +40,13 @@ The `localhost` URL defaults below become `host.docker.internal` when Conduit ru
       "backlog": true, "requirements": true,
       "commit-history": false, "code": false,
       "test-code": false, "documentation": true
-    },
-    "concurrency": 4
+    }
   },
   "search": {
     "pattern_scan_limit": 50000
+  },
+  "sync": {
+    "parallel": 4
   },
   "sources_file_path": "conduit-sources.json"
 }
@@ -82,11 +83,11 @@ Change this if Ollama is running on a different host or port. Override with the 
 
 ### `dimensions`
 
-Vector dimensions. **Must match the model exactly.** Changing this drops all existing Qdrant collections and marks every source for re-indexing. Override with `EMBEDDING_DIMENSIONS`.
+Vector dimensions. **Must match the model exactly.** Changing it drops every embedding (see [Changing embedding model](#changing-embedding-model)). Override with `EMBEDDING_DIMENSIONS`.
 
 ### `max_input_tokens`
 
-Context window of your embedding model in tokens. Default `512` (matches `nomic-embed-text-v2-moe`; `nomic-embed-text` v1 takes `8192`, `text-embedding-3-small`/`-large` take `8191`). Check your model's card for the correct value. The app converts this to a character limit using a conservative 2 chars/token estimate, so chunks are never sent to the model in excess of its context window. Override with `EMBEDDING_MAX_INPUT_TOKENS`.
+Context window of your embedding model in tokens. Default `512` (matches `nomic-embed-text-v2-moe`; `nomic-embed-text` v1 takes `8192`, `text-embedding-3-small`/`-large` take `8191`). Check your model's card for the correct value. Conduit converts it to a character limit at 2 characters per token, so no chunk exceeds the model's context window. Changing it drops every embedding (see [Changing embedding model](#changing-embedding-model)). Override with `EMBEDDING_MAX_INPUT_TOKENS`.
 
 ---
 
@@ -153,6 +154,14 @@ How many chunks one `pattern_search` call scans before it stops and reports `"tr
 
 ---
 
+## Sync
+
+### `parallel`
+
+How many sources sync at once, `1` to `8`, default `4`, however each sync was started (**Sync All**, a source's **Sync**, **Save & sync**, `source_sync trigger`); the rest wait as queued. Each running sync also makes that many embedding calls at once, and as many preprocessing calls when preprocessing is on: up to `parallel`² calls reach Ollama at once. Set it with the picker beside **Sync All**; it applies at once, also to queued syncs.
+
+---
+
 ## `sources_file_path`
 
 Path to the JSON file where source definitions are persisted. Defaults to `conduit-sources.json`; a relative path is taken inside the data directory.
@@ -172,10 +181,8 @@ Path to the JSON file where source definitions are persisted. Defaults to `condu
 | `EMBEDDING_BASE_URL` | Overrides `embedding.base_url`. |
 | `EMBEDDING_DIMENSIONS` | Overrides `embedding.dimensions`. |
 | `EMBEDDING_MAX_INPUT_TOKENS` | Overrides `embedding.max_input_tokens`. |
-| `EMBEDDING_CONCURRENCY` | Overrides `embedding.concurrency` — max in-flight embed calls during a sync. Default: `4`. |
 | `PREPROCESSING_MODEL` | Overrides `preprocessing.model`. |
 | `PREPROCESSING_BASE_URL` | Overrides `preprocessing.base_url`. |
-| `PREPROCESSING_CONCURRENCY` | Overrides `preprocessing.concurrency` — max in-flight preprocessing/chat calls during a sync. Default: `4`. |
 | `PATTERN_SCAN_LIMIT` | Overrides `search.pattern_scan_limit` — chunks one `pattern_search` call scans. Default: `50000`, at most `5000000`. |
 | `CONDUIT_HOST` | Address the HTTP server binds to. Default: `127.0.0.1`, or `0.0.0.0` in a container so the port mapping works. Requests must be addressed to `localhost`, `127.0.0.1`, `::1` or this value, and cross-site browser POSTs are rejected (DNS-rebinding/CSRF protection). |
 | `PORT` | HTTP listen port. Default: `8000`. |
@@ -199,17 +206,20 @@ directly to the internet.
 
 ## Changing embedding model
 
-When you change `model`, `dimensions` or `base_url` in Settings:
+Saving a new `model`, `dimensions`, `max_input_tokens` or `base_url` in
+Settings asks for confirmation, then:
 
-1. All Qdrant collections are dropped, including stored experience (memories).
-2. They are re-created empty with the new dimension.
-3. All source sync statuses are set to `needs-reindex`.
+1. Drops every Qdrant collection, experience memories included, and
+   re-creates them empty at the new dimension.
+2. Marks every source `needs-reindex`.
 
-Re-sync all sources after changing the embedding model.
+Re-sync every source afterwards. If Qdrant can't be reached, Settings says
+so and the next save or start retries the drop.
 
-A change made outside Settings (`EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS`
-env vars, an edited `config.json`) is detected at the next start and handled
-the same way, with a `WARNING` in the log.
+A new model, dimensions or max input tokens set outside Settings
+(`EMBEDDING_*` env vars, an edited `config.json`) is caught at the next start
+and handled the same way, with a `WARNING` in the log. A new base URL alone
+keeps the embeddings there, as the same model serves them.
 
 ---
 
@@ -234,4 +244,4 @@ Secrets (PATs, tokens, API keys) are managed on the **`/credentials`** page in t
 
 Source config fields (`Pat`, `Token`, `Password`, `ApiKeyValue`) store the credential name. At sync time, Conduit looks up the name in the in-memory cache, decrypts the value, and passes it to the HTTP client — the plaintext secret never appears in `conduit-sources.json` or the config file.
 
-**Cross-system portability**: credential names are stable identifiers. When you export sources and import them on another machine, the `/credentials` page shows one warning per referenced-but-missing credential, with a **Create** button that opens the add form with that name filled in, so you can create them before syncing. An export holds each source's id, type, name, disabled flag and config only — no sync times, status or errors — so imported sources show as never synced until you sync them here. Import is strict: every source must have a current type, a `Provider` of `api` or `github`, only that provider's config keys, and a config the source form would accept, and the file may hold no other fields (the sync fields older exports carry are dropped). If any source fails, nothing is imported and the error names each bad source. Test Cases and Work Items sources from older exports must be changed to Requirements or Backlog first.
+**Cross-system portability**: credential names are stable identifiers. When you export sources and import them on another machine, the `/credentials` page shows one warning per referenced-but-missing credential, with a **Create** button that opens the add form with that name filled in, so you can create them before syncing. An export holds each source's id, type, name, disabled flag and config only — no sync times, status or errors — so imported sources show as never synced until you sync them here. Import is strict: every source must have a current type, a `Provider` of `api` or `github`, only that provider's config keys, and a config the source form would accept, and the file may hold no other fields (the sync fields older exports carry are dropped). If any source fails, nothing is imported and the error names each bad source. Test Cases and Work Items sources from older exports must be changed to Requirement or Backlog first.

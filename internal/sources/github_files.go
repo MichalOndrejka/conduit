@@ -101,8 +101,9 @@ func (g *GitHubSource) readArchive(ctx context.Context, sha, ref string, pattern
 				if err != nil {
 					return fmt.Errorf("reading %s from repository archive: %w", path, err)
 				}
-				f.text = string(data)
-				f.skipped = isBinary(f.text)
+				var text bool
+				f.text, text = decodeText(data)
+				f.skipped = !text
 			}
 			files = append(files, f)
 			if progress != nil {

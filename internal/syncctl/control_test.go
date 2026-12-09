@@ -201,6 +201,33 @@ func TestProgressStoreSetGetClear(t *testing.T) {
 	}
 }
 
+func TestProgressStoreActiveSince(t *testing.T) {
+	p := NewProgressStore()
+	if _, ok := p.ActiveSince(); ok {
+		t.Fatal("empty store reports activity")
+	}
+	p.Set("a", models.SyncProgress{Phase: "queued"})
+	first, ok := p.ActiveSince()
+	if !ok || first.IsZero() {
+		t.Fatal("no activity after Set")
+	}
+	time.Sleep(5 * time.Millisecond)
+	p.Set("b", models.SyncProgress{Phase: "fetching"})
+	p.Set("a", models.SyncProgress{Phase: "fetching"})
+	p.Clear("a")
+	if since, _ := p.ActiveSince(); !since.Equal(first) {
+		t.Errorf("ActiveSince moved to %v while b still ran, want %v", since, first)
+	}
+	p.Clear("b")
+	if _, ok := p.ActiveSince(); ok {
+		t.Error("activity reported after every source cleared")
+	}
+	p.Set("c", models.SyncProgress{Phase: "queued"})
+	if since, _ := p.ActiveSince(); !since.After(first) {
+		t.Errorf("a new round began at %v, want after %v", since, first)
+	}
+}
+
 func TestProgressAndControlReportChanges(t *testing.T) {
 	var got []string
 	record := func(id string) { got = append(got, id) }

@@ -100,6 +100,8 @@ type Entry struct {
 	Situation string `json:"situation"`
 	Guidance  string `json:"guidance"`
 	CreatedAt string `json:"created_at"`
+	// Score is the similarity to the query, in a Search result only.
+	Score float64 `json:"score,omitempty"`
 }
 
 // GetAllPaginated returns a page of experience entries for the UI, newest first.
@@ -121,6 +123,88 @@ func (s *Service) GetAllPaginated(
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].CreatedAt > entries[j].CreatedAt })
 	return entries, next, nil
+}
+
+// PageSize is how many entries Recent and Search return per page.
+const PageSize = 20
+
+// MaxRecentPage caps how deep Recent pages: Qdrant can't combine order_by
+// with an offset, so page n re-reads n pages' worth of entries. Search
+// reaches any entry.
+const MaxRecentPage = 50
+
+// ErrPageTooDeep reports a Recent page past MaxRecentPage.
+var ErrPageTooDeep = fmt.Errorf("only the newest %d experiences can be browsed — search to find older ones", PageSize*MaxRecentPage)
+
+// Recent returns page (1-based) of the entries, newest first across every
+// page; hasMore reports whether a further page exists.
+func (s *Service) Recent(ctx context.Context, page int) (entries []Entry, hasMore bool, err error) {
+	if page < 1 {
+		page = 1
+	}
+	if page > MaxRecentPage {
+		return nil, false, ErrPageTooDeep
+	}
+	order := rag.OrderBy{Key: models.PayloadIndexedAtMs, Desc: true, Schema: "integer"}
+	points, err := s.store.ScrollSorted(ctx, Collection, nil, page*PageSize+1, order)
+	if err != nil {
+		return nil, false, err
+	}
+	start := (page - 1) * PageSize
+	if start >= len(points) {
+		return []Entry{}, false, nil
+	}
+	end := min(page*PageSize, len(points))
+	entries = make([]Entry, 0, end-start)
+	for _, p := range points[start:end] {
+		entries = append(entries, entryOf(rag.IDString(p.ID), p.Payload))
+	}
+	return entries, len(points) > end, nil
+}
+
+// Search returns page (1-based) of the entries whose situation is closest
+// in meaning to query, best match first, each with its similarity score.
+func (s *Service) Search(ctx context.Context, query string, page int) (entries []Entry, hasMore bool, err error) {
+	if page < 1 {
+		page = 1
+	}
+	vector, err := s.embedding.Embed(ctx, query)
+	if err != nil {
+		return nil, false, err
+	}
+	points, err := s.store.Search(ctx, Collection, vector, PageSize+1, (page-1)*PageSize, nil, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore = len(points) > PageSize
+	if hasMore {
+		points = points[:PageSize]
+	}
+	entries = make([]Entry, 0, len(points))
+	for _, p := range points {
+		e := entryOf(rag.IDString(p.ID), p.Payload)
+		e.Score = round3(p.Score)
+		entries = append(entries, e)
+	}
+	return entries, hasMore, nil
+}
+
+// Date is the day the entry was stored (YYYY-MM-DD), or "" if unknown.
+func (e Entry) Date() string {
+	t, err := time.Parse(time.RFC3339Nano, e.CreatedAt)
+	if err != nil {
+		return ""
+	}
+	return t.Format(time.DateOnly)
+}
+
+func entryOf(id string, payload map[string]any) Entry {
+	return Entry{
+		ID:        id,
+		Situation: payloadString(payload, models.PayloadText),
+		Guidance:  payloadString(payload, models.PropKey("guidance")),
+		CreatedAt: payloadString(payload, models.PropKey("created_at")),
+	}
 }
 
 // ── Delete / count ──────────────────────────────────────────────────────────

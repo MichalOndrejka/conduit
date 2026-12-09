@@ -35,18 +35,8 @@ type EmbeddingService struct {
 func NewEmbeddingService(cfg *config.AppConfig) *EmbeddingService {
 	return &EmbeddingService{
 		cfg:        cfg,
-		httpClient: &http.Client{Timeout: 60 * time.Second, Transport: pooledTransport(effectiveConcurrency(cfg.Embedding.Concurrency))},
+		httpClient: &http.Client{Timeout: 60 * time.Second, Transport: pooledTransport(maxRequestsInFlight)},
 	}
-}
-
-// effectiveConcurrency floors an unset/invalid concurrency config value to 1
-// so a worker pool's semaphore channel is never sized 0 (which would deadlock
-// forever on the first send).
-func effectiveConcurrency(n int) int {
-	if n <= 0 {
-		return 1
-	}
-	return n
 }
 
 // pooledTransport clones http.DefaultTransport with a higher per-host idle
@@ -64,10 +54,15 @@ func pooledTransport(concurrency int) *http.Transport {
 	return t
 }
 
-// concurrency returns the configured max in-flight embed calls, read live so
-// a Settings-page change takes effect on the next sync.
+// maxRequestsInFlight is the most embedding or preprocessing calls running
+// syncs make at once: each of up to MaxSyncParallel syncs makes up to as
+// many. The connection pool keeps that many idle connections.
+const maxRequestsInFlight = config.MaxSyncParallel * config.MaxSyncParallel
+
+// concurrency returns the max in-flight embed calls of a sync, read live so
+// a change of the Sync All picker takes effect on the next batch.
 func (s *EmbeddingService) concurrency() int {
-	return effectiveConcurrency(s.cfg.Embedding.Concurrency)
+	return s.cfg.RequestsPerSync()
 }
 
 func (s *EmbeddingService) embeddingURL() string {

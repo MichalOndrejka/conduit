@@ -393,6 +393,34 @@ func (v *VectorStore) Scroll(
 	return v.scroll(ctx, collection, filter, limit, offset, true, withVectors)
 }
 
+// Sample returns up to limit points of collection matching filter, picked at
+// random, with payloads and vectors: a fair sample of a large collection,
+// where Scroll's first page is whatever the IDs sort first. Needs Qdrant
+// 1.11 or later. A missing collection has no points.
+func (v *VectorStore) Sample(ctx context.Context, collection string, filter *Filter, limit int) ([]ScrolledPoint, error) {
+	body := map[string]any{
+		"query":        map[string]any{"sample": "random"},
+		"limit":        limit,
+		"with_payload": true,
+		"with_vector":  true,
+	}
+	if filter != nil {
+		body["filter"] = filter
+	}
+	var resp struct {
+		Result struct {
+			Points []ScrolledPoint `json:"points"`
+		} `json:"result"`
+	}
+	if err := v.do(ctx, http.MethodPost, "/collections/"+collection+"/points/query", body, &resp); err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.Result.Points, nil
+}
+
 // scroll is Scroll with Qdrant's with_payload selector (true, or an
 // {"include": [...]} field list).
 func (v *VectorStore) scroll(

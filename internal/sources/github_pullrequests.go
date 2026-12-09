@@ -560,7 +560,7 @@ func (c *githubPRClient) readContent(ctx context.Context, path, ref string) (str
 	}
 	data, _, err := c.g.get(ctx, c.g.repoAPI()+"/contents/"+strings.Join(segs, "/")+"?ref="+url.QueryEscape(ref),
 		"application/vnd.github.raw")
-	return string(data), err
+	return textOf(data), err
 }
 
 func (c *githubPRClient) Threads(ctx context.Context, id int) ([]PRThread, []string, error) {

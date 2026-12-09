@@ -12,11 +12,13 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/models"
 )
 
-// eventReader reads the data events of one /events stream.
+// eventReader reads the events of one /events stream: the status lists
+// (unnamed events) and the "sync" events, apart.
 type eventReader struct {
 	t      *testing.T
 	cancel context.CancelFunc
 	lines  chan string
+	syncs  chan string
 }
 
 func openEvents(t *testing.T, h *harness) *eventReader {
@@ -31,15 +33,29 @@ func openEvents(t *testing.T, h *harness) *eventReader {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		t.Errorf("Content-Type = %q, want text/event-stream", ct)
 	}
-	r := &eventReader{t: t, cancel: cancel, lines: make(chan string, 64)}
+	r := &eventReader{t: t, cancel: cancel, lines: make(chan string, 64), syncs: make(chan string, 64)}
 	go func() {
 		defer close(r.lines)
 		defer resp.Body.Close()
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		event := ""
 		for sc.Scan() {
-			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-				r.lines <- data
+			line := sc.Text()
+			if name, ok := strings.CutPrefix(line, "event: "); ok {
+				event = name
+			} else if data, ok := strings.CutPrefix(line, "data: "); ok {
+				switch event {
+				case "":
+					r.lines <- data
+				case "sync":
+					select {
+					case r.syncs <- data:
+					default: // a test that doesn't read them
+					}
+				}
+			} else if line == "" {
+				event = ""
 			}
 		}
 	}()
@@ -111,6 +127,48 @@ func TestEventsStreamSendsSnapshotThenProgress(t *testing.T) {
 	})
 	if list[0].VectorCount == nil || *list[0].VectorCount != 4 {
 		t.Errorf("vector_count = %v, want 4", list[0].VectorCount)
+	}
+}
+
+// The "sync" event tells how long the current syncs have run, counted from
+// when the first was queued or started, so a reloaded page keeps the time.
+func TestEventsStreamSendsSyncElapsed(t *testing.T) {
+	h := newHarness(t)
+	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "One", Type: "documentation"})
+	mustSave(t, h, models.SourceDefinition{ID: "s2", Name: "Two", Type: "documentation"})
+	elapsed := func(ev *eventReader) *int64 {
+		t.Helper()
+		select {
+		case data := <-ev.syncs:
+			var a syncActivity
+			if err := json.Unmarshal([]byte(data), &a); err != nil {
+				t.Fatalf("sync event %s: %v", data, err)
+			}
+			return a.ElapsedMs
+		case <-time.After(5 * time.Second):
+			t.Fatal("no sync event within 5s")
+			return nil
+		}
+	}
+
+	if ms := elapsed(openEvents(t, h)); ms != nil {
+		t.Errorf("elapsed with nothing syncing = %d, want null", *ms)
+	}
+
+	progress := h.server.sync.Progress()
+	progress.Set("s1", models.SyncProgress{Phase: "fetching"})
+	time.Sleep(60 * time.Millisecond)
+	progress.Set("s2", models.SyncProgress{Phase: "queued"})
+	progress.Clear("s1") // the first sync ends; the second still runs
+
+	// A page opened now (a reload) gets the time since s1 began.
+	if ms := elapsed(openEvents(t, h)); ms == nil || *ms < 60 {
+		t.Errorf("elapsed after a reload = %v, want at least 60ms", ms)
+	}
+
+	progress.Clear("s2")
+	if ms := elapsed(openEvents(t, h)); ms != nil {
+		t.Errorf("elapsed after every sync ended = %d, want null", *ms)
 	}
 }
 

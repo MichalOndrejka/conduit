@@ -156,15 +156,16 @@ func (d *DocumentIndexer) LoadState(ctx context.Context, collection, sourceID st
 // text, decides its vectors — the chunking, the embedding model (and the
 // digest of its weights where Ollama reports one) and preprocess, the
 // preprocessing fingerprint when preprocessing applies ("" otherwise). One
-// probe embedding learns the model's real dimension, so a collection sized
-// for another model is recreated now, before the state is read, never in
-// the middle of the sync.
+// probe embedding learns the model's real dimension. A missing collection is
+// created now; one sized for another model is left as it is; Apply
+// recreates it only once every embedding of the sync has succeeded, so a
+// sync that fails never empties it.
 func (d *DocumentIndexer) Prepare(ctx context.Context, collection, preprocess string) (string, error) {
 	vector, err := d.embedding.Embed(ctx, "dimension probe")
 	if err != nil {
 		return "", err
 	}
-	if _, err := d.ensureCollection(ctx, collection, len(vector)); err != nil {
+	if err := d.createIfMissing(ctx, collection, len(vector)); err != nil {
 		return "", err
 	}
 	digest, err := d.embedding.ModelDigest(ctx)
@@ -364,6 +365,15 @@ func (d *DocumentIndexer) Apply(ctx context.Context, collection, sourceID string
 	res.Embedded = len(points)
 	if err := ctx.Err(); err != nil {
 		return res, err
+	}
+	// Every embedding succeeded: a collection sized for another model can
+	// go now. Its points are unusable with this model, and the plan already
+	// re-embeds every document of this source (the fingerprint holds the
+	// dimension).
+	if len(points) > 0 {
+		if _, err := d.ensureCollection(ctx, collection, len(points[0].Vector)); err != nil {
+			return res, err
+		}
 	}
 
 	// ── Write changed documents, each followed by its stale points ─────────

@@ -34,10 +34,15 @@ type fakeQdrant struct {
 
 	collections map[string]bool
 	scroll      map[string][]map[string]any // collection -> points returned verbatim
+	query       map[string][]map[string]any // collection -> scored points a query returns verbatim
+	failScroll  bool                        // answer scrolls with HTTP 500
+	failQuery   bool                        // answer queries with HTTP 400, as a Qdrant without random sampling
+	queryCalls  int                         // queries answered
 	count       map[string]int              // collection -> points/count() response
 
 	deleteFilterCalls []string // collections DeleteByFilter was called against
 	failDeletes       bool     // answer deletes with HTTP 500
+	failList          bool     // answer GET /collections with HTTP 503
 	createCalls       []string
 	deleteCollCalls   []string
 	indexCalls        []string // collections a payload index was created on
@@ -48,6 +53,7 @@ func newFakeQdrant() *fakeQdrant {
 	return &fakeQdrant{
 		collections: map[string]bool{},
 		scroll:      map[string][]map[string]any{},
+		query:       map[string][]map[string]any{},
 		count:       map[string]int{},
 	}
 }
@@ -62,6 +68,9 @@ func (q *fakeQdrant) handler() http.HandlerFunc {
 			return strings.TrimSuffix(name, suffix)
 		}
 		switch {
+		case r.Method == http.MethodGet && path == "/collections" && q.failList:
+			http.Error(w, `{"status":{"error":"down"}}`, http.StatusServiceUnavailable)
+
 		case r.Method == http.MethodGet && path == "/collections":
 			var list []map[string]any
 			for name := range q.collections {
@@ -84,6 +93,18 @@ func (q *fakeQdrant) handler() http.HandlerFunc {
 			delete(q.collections, name)
 			q.deleteCollCalls = append(q.deleteCollCalls, name)
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": true})
+
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/scroll") && q.failScroll:
+			http.Error(w, `{"status":{"error":"scroll down"}}`, http.StatusInternalServerError)
+
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/query") && q.failQuery:
+			http.Error(w, `{"status":{"error":"unknown query variant"}}`, http.StatusBadRequest)
+
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/query"):
+			q.queryCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result": map[string]any{"points": q.query[collOf("/points/query")]},
+			})
 
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/points/scroll"):
 			name := collOf("/points/scroll")

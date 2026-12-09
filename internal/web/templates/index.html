@@ -28,6 +28,13 @@
 {{else}}
 <div class="flex items-center gap-3 mb-3 text-sm text-slate-400">
   <button type="button" onclick="syncAll()" class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-800">Sync All</button>
+  <div class="relative">
+    <select id="sync-parallel" aria-label="Sources synced at a time" onchange="setParallel(this)"
+            class="appearance-none cursor-pointer rounded-lg border border-slate-700 bg-transparent py-1.5 pl-3 pr-7 text-xs hover:bg-slate-800 focus:outline-none focus:border-violet-500 [&>option]:bg-slate-900 [&>option]:text-slate-200">
+      {{range .ParallelOptions}}<option value="{{.}}"{{if eq . $.Parallel}} selected{{end}}>{{.}} at a time</option>{{end}}
+    </select>
+    <svg aria-hidden="true" class="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.17l3.71-3.94a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06z" clip-rule="evenodd"/></svg>
+  </div>
   <div id="sync-eta" class="ml-auto text-xs text-violet-300 bg-violet-950/30 border border-violet-900 rounded-lg px-3 py-2" style="visibility:hidden">&nbsp;</div>
 </div>
 <div class="space-y-3">
@@ -37,7 +44,7 @@
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2">
           <a href="/sources/{{.ID}}/{{if .Live}}edit{{else}}items{{end}}" class="font-medium text-white hover:text-violet-400 truncate">{{.Name}}</a>
-          <span class="text-[10px] uppercase tracking-wider text-slate-400 border border-slate-700 rounded px-1.5 py-0.5">{{.Type}}</span>
+          <span class="text-[10px] uppercase tracking-wider text-slate-400 border border-slate-700 rounded px-1.5 py-0.5">{{typeLabel .Type}}</span>
           <span data-disabled-badge class="text-[10px] uppercase tracking-wider text-slate-400 border border-slate-600 rounded px-1.5 py-0.5{{if not .Disabled}} hidden{{end}}">Disabled</span>
           {{if .Live}}
           <span class="text-[10px] uppercase tracking-wider text-emerald-300 border border-emerald-800 bg-emerald-950/50 rounded px-1.5 py-0.5">Live</span>
@@ -93,6 +100,21 @@ function startSync(ids) {
     .catch(() => showToast('Could not start the sync', 'error'));
 }
 function syncOne(id) { startSync([id]); }
+// setParallel saves how many sources sync at once; on failure the picker
+// goes back to what it was.
+let savedParallel = document.getElementById('sync-parallel')?.value;
+function setParallel(select) {
+  const body = new URLSearchParams({parallel: select.value});
+  fetch('/sources/sync-parallel', {method: 'POST', body: body})
+    .then(res => {
+      if (!res.ok) throw new Error(res.status);
+      savedParallel = select.value;
+    })
+    .catch(() => {
+      select.value = savedParallel;
+      showToast('Could not change how many sources sync at a time', 'error');
+    });
+}
 // syncAll syncs every enabled source that syncs at all (live sources have
 // no Sync button).
 function syncAll() {
@@ -158,6 +180,9 @@ function formatSynced(iso) {
 // vector_count is null while the server hasn't counted a source yet: the
 // count-dependent parts then keep what they show.
 let batchStart = null;
+// When the server says the current syncs began, from the stream's "sync"
+// event; null while none run.
+let serverBatchStart = null;
 function applyStatus(list) {
   let running = 0, queued = 0;
   const present = new Set();
@@ -197,9 +222,7 @@ function applyStatus(list) {
     const errBox = card.querySelector('[data-error]');
     if (s.sync_error) {
       errBox.textContent = 'Sync failed' + (s.sync_error_phase ? ' during ' + s.sync_error_phase : '') + ': ' + (s.sync_error_hint || s.sync_error);
-      errBox.title = errBox.textContent + (s.sync_error_hint ? '
-
-Details: ' + s.sync_error : '');
+      errBox.title = errBox.textContent + (s.sync_error_hint ? '\n\nDetails: ' + s.sync_error : '');
       errBox.classList.remove('hidden');
     } else {
       errBox.classList.add('hidden');
@@ -222,7 +245,10 @@ Details: ' + s.sync_error : '');
   });
 
   if (running + queued > 0) {
-    if (batchStart === null) batchStart = Date.now();
+    // The server's start survives a reload; a page that hasn't heard it
+    // yet counts from now.
+    if (serverBatchStart !== null) batchStart = serverBatchStart;
+    else if (batchStart === null) batchStart = Date.now();
     batchText = `Syncing ${running} source${running === 1 ? '' : 's'}` + (queued > 0 ? `, ${queued} queued` : '');
   } else {
     batchStart = null;
@@ -247,6 +273,10 @@ setInterval(renderBatch, 1000);
 // The server sends a snapshot on connect and after every change; the
 // browser reconnects by itself if the stream drops.
 const statusEvents = new EventSource('/events');
+statusEvents.addEventListener('sync', e => {
+  const ms = JSON.parse(e.data).elapsed_ms;
+  serverBatchStart = ms === null ? null : Date.now() - ms;
+});
 statusEvents.onmessage = e => applyStatus(JSON.parse(e.data));
 window.addEventListener('pagehide', () => statusEvents.close());
 </script>

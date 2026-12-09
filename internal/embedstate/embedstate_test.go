@@ -246,3 +246,103 @@ func TestReconcileDimensionChangeRecreatesCollectionsAtNewSize(t *testing.T) {
 		t.Errorf("backlog size = %d (exists %v), want 1024", n, ok)
 	}
 }
+
+func withTokens(e config.EmbeddingConfig, tokens int) config.EmbeddingConfig {
+	e.MaxInputTokens = tokens
+	return e
+}
+
+func TestReconcileMaxInputTokensChangeDropsAndFlags(t *testing.T) {
+	dataDir, qd, vectors, st := setup(t)
+	if err := Save(dataDir, withTokens(ec("a", 768), 8192)); err != nil {
+		t.Fatal(err)
+	}
+	changed, prev, err := Reconcile(context.Background(), dataDir, withTokens(ec("a", 768), 512), vectors, st)
+	if err != nil || !changed || prev.MaxInputTokens != 8192 {
+		t.Fatalf("changed=%v prev=%+v err=%v, want a drop", changed, prev, err)
+	}
+	// Every collection is recreated empty, experience memories included.
+	for _, col := range models.AllCollections {
+		if n, ok := qd.size(col); !ok || n != 768 {
+			t.Errorf("%s: size %d (exists %v), want recreated at 768", col, n, ok)
+		}
+	}
+	if s := status(t, st); s != "needs-reindex" {
+		t.Errorf("status = %q, want needs-reindex", s)
+	}
+	if got, _, _ := Load(dataDir); got.MaxInputTokens != 512 {
+		t.Errorf("new state not recorded: %+v", got)
+	}
+}
+
+func TestReconcileLegacyStateWithoutTokensRecordsThemWithoutDropping(t *testing.T) {
+	dataDir, qd, vectors, st := setup(t)
+	if err := os.WriteFile(filepath.Join(dataDir, fileName), []byte(`{"model":"a","dimensions":768}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, _, err := Reconcile(context.Background(), dataDir, withTokens(ec("a", 768), 512), vectors, st)
+	if err != nil || changed {
+		t.Fatalf("changed=%v err=%v, want no drop for a state recorded before tokens were tracked", changed, err)
+	}
+	if _, ok := qd.size(models.CollectionBacklog); !ok || status(t, st) != "completed" {
+		t.Error("a legacy state must keep vectors and sync status")
+	}
+	if got, _, _ := Load(dataDir); got != (State{Model: "a", Dimensions: 768, MaxInputTokens: 512}) {
+		t.Errorf("recorded state = %+v, want the tokens added", got)
+	}
+	// From now on a tokens change is caught.
+	changed, _, err = Reconcile(context.Background(), dataDir, withTokens(ec("a", 768), 1024), vectors, st)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v, want a drop once tokens are recorded", changed, err)
+	}
+}
+
+func TestReconcileLegacyStateStillDropsOnModelChange(t *testing.T) {
+	dataDir, _, vectors, st := setup(t)
+	if err := os.WriteFile(filepath.Join(dataDir, fileName), []byte(`{"model":"a","dimensions":768}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, _, err := Reconcile(context.Background(), dataDir, withTokens(ec("b", 768), 512), vectors, st)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v, want a drop", changed, err)
+	}
+}
+
+func TestStateDiffers(t *testing.T) {
+	base := withTokens(ec("a", 768), 512)
+	cases := []struct {
+		name string
+		st   State
+		want bool
+	}{
+		{"same", State{"a", 768, 512}, false},
+		{"model", State{"b", 768, 512}, true},
+		{"dimensions", State{"a", 1024, 512}, true},
+		{"tokens", State{"a", 768, 8192}, true},
+		{"legacy, same model", State{"a", 768, 0}, false},
+		{"legacy, other model", State{"b", 768, 0}, true},
+	}
+	for _, c := range cases {
+		if got := c.st.Differs(base); got != c.want {
+			t.Errorf("%s: Differs = %v, want %v", c.name, got, c.want)
+		}
+	}
+	moved := base
+	moved.BaseURL = "http://elsewhere/v1"
+	if (State{"a", 768, 512}).Differs(moved) {
+		t.Error("a base URL change alone must not count")
+	}
+}
+
+func TestDropAllFlagsSourcesWhenQdrantIsDown(t *testing.T) {
+	_, qd, vectors, st := setup(t)
+	qd.mu.Lock()
+	qd.down = true
+	qd.mu.Unlock()
+	if err := DropAll(context.Background(), vectors, st, 768); err == nil {
+		t.Fatal("expected an error with Qdrant down")
+	}
+	if s := status(t, st); s != "needs-reindex" {
+		t.Errorf("status = %q, want needs-reindex even when nothing could be dropped", s)
+	}
+}

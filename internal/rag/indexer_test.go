@@ -71,7 +71,7 @@ func testIndexer(t *testing.T, embedHandler http.HandlerFunc, concurrency int) (
 	cfg.Qdrant.URL = qdSrv.URL
 	cfg.Embedding.BaseURL = embedSrv.URL
 	cfg.Embedding.MaxInputTokens = 8192
-	cfg.Embedding.Concurrency = concurrency
+	cfg.Sync.Parallel = concurrency
 	cfg.Chunking.MaxChunkSize = 2000
 	cfg.Chunking.Overlap = 200
 

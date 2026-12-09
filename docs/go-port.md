@@ -89,4 +89,4 @@ only on localhost or a trusted network.
 
 ## Known losses (accepted in the plan)
 
-- UMAP map view — PCA-only (no Go UMAP implementation).
+- UMAP map view — later restored as the vector map's **Clusters** view, a UMAP written in Go (`internal/rag/umap.go`).

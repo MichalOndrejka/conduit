@@ -15,7 +15,6 @@ type EmbeddingConfig struct {
 	BaseURL        string `json:"base_url"`
 	Dimensions     int    `json:"dimensions"`
 	MaxInputTokens int    `json:"max_input_tokens"` // embedding model's context window in tokens
-	Concurrency    int    `json:"concurrency"`      // max in-flight embed calls during a sync
 }
 
 type QdrantConfig struct {
@@ -34,7 +33,6 @@ type PreprocessingConfig struct {
 	Model        string          `json:"model"`
 	SystemPrompt string          `json:"system_prompt"`
 	SourceTypes  map[string]bool `json:"source_types"`
-	Concurrency  int             `json:"concurrency"` // max in-flight summarize calls during a sync
 }
 
 // SearchConfig tunes the search tools.
@@ -43,12 +41,41 @@ type SearchConfig struct {
 	PatternScanLimit int `json:"pattern_scan_limit"`
 }
 
+// SyncConfig tunes syncing.
+type SyncConfig struct {
+	// Parallel is how many sources sync at once, MinSyncParallel to
+	// MaxSyncParallel, and how many embedding (and preprocessing) calls each
+	// running sync makes at once: Parallel² calls in flight at most.
+	Parallel int `json:"parallel"`
+}
+
+// RequestsPerSync is how many embedding or preprocessing calls one sync
+// makes at once: the Sync All picker's value, as SyncConfig.Parallel says.
+func (c *AppConfig) RequestsPerSync() int { return ClampSyncParallel(c.Sync.Parallel) }
+
+// Bounds and default of SyncConfig.Parallel.
+const (
+	MinSyncParallel     = 1
+	MaxSyncParallel     = 8
+	DefaultSyncParallel = 4
+)
+
+// ClampSyncParallel brings n within MinSyncParallel…MaxSyncParallel; 0 (not
+// set) is DefaultSyncParallel.
+func ClampSyncParallel(n int) int {
+	if n == 0 {
+		return DefaultSyncParallel
+	}
+	return min(max(n, MinSyncParallel), MaxSyncParallel)
+}
+
 type AppConfig struct {
 	Embedding       EmbeddingConfig     `json:"embedding"`
 	Qdrant          QdrantConfig        `json:"qdrant"`
 	Chunking        ChunkingConfig      `json:"chunking"`
 	Preprocessing   PreprocessingConfig `json:"preprocessing"`
 	Search          SearchConfig        `json:"search"`
+	Sync            SyncConfig          `json:"sync"`
 	SourcesFilePath string              `json:"sources_file_path"`
 }
 
@@ -86,13 +113,11 @@ func defaults() AppConfig {
 			BaseURL:        "http://" + host + ":11434/v1",
 			Dimensions:     768,
 			MaxInputTokens: 512,
-			Concurrency:    4,
 		},
 		Qdrant:   QdrantConfig{URL: "http://" + host + ":6333"},
 		Chunking: ChunkingConfig{MaxChunkSize: 2000, Overlap: 200},
 		Preprocessing: PreprocessingConfig{
-			BaseURL:     "http://" + host + ":11434/v1",
-			Concurrency: 4,
+			BaseURL: "http://" + host + ":11434/v1",
 			SourceTypes: map[string]bool{
 				"backlog": true, "requirements": true,
 				"commit-history": false, "pipeline-run": false, "pull-request": false, "code": false,
@@ -100,6 +125,7 @@ func defaults() AppConfig {
 			},
 		},
 		Search:          SearchConfig{PatternScanLimit: DefaultPatternScanLimit},
+		Sync:            SyncConfig{Parallel: DefaultSyncParallel},
 		SourcesFilePath: "conduit-sources.json",
 	}
 }
@@ -166,21 +192,11 @@ func Load() (*AppConfig, error) {
 			cfg.Embedding.MaxInputTokens = n
 		}
 	}
-	if v := os.Getenv("EMBEDDING_CONCURRENCY"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			cfg.Embedding.Concurrency = n
-		}
-	}
 	if v := os.Getenv("PREPROCESSING_MODEL"); v != "" {
 		cfg.Preprocessing.Model = v
 	}
 	if v := os.Getenv("PREPROCESSING_BASE_URL"); v != "" {
 		cfg.Preprocessing.BaseURL = v
-	}
-	if v := os.Getenv("PREPROCESSING_CONCURRENCY"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			cfg.Preprocessing.Concurrency = n
-		}
 	}
 	if v := os.Getenv("PATTERN_SCAN_LIMIT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
