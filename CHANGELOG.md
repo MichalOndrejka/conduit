@@ -41,6 +41,7 @@ are indented two spaces.
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
 - Changing Max input tokens, in Settings or with `EMBEDDING_MAX_INPUT_TOKENS`, now drops the embeddings of every source and every experience memory and marks the sources for re-index, as changing the model or dimensions does. Before, the old embeddings stayed and the sources list didn't show they needed a re-sync.
 - Saving a change to the embedding base URL, model, dimensions or max input tokens in Settings now asks for confirmation first, because it drops every source embedding and experience memory.
+- A repository source's folder tree on its items page now starts collapsed, showing only the top-level folders until you open one.
 - Source types now have one name everywhere, matching their search tools: Backlog, Requirement, Source Code, Test Code, Documentation, Commit, Pipeline Run and Pull Request. The Sources page used to show the raw type key (`CODE`, `COMMIT-HISTORY`), and the type picker, Settings, messages and docs used plurals (Requirements, Commit History, Pipeline Runs, Pull Requests). Stored types, the export file and the `source_manage` `type` values are unchanged.
 
 ### Fixed

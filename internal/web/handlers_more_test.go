@@ -67,6 +67,28 @@ func TestHandleSourceItemsRendersPage(t *testing.T) {
 	}
 }
 
+// A repository source's folder tree starts collapsed: only the top-level
+// folders show until one is opened.
+func TestSourceItemsFolderTreeStartsCollapsed(t *testing.T) {
+	h := newHarness(t)
+	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "Repo", Type: models.SourceCodeRepo})
+	h.qd.mu.Lock()
+	h.qd.scroll[models.CollectionSourceCode] = []map[string]any{
+		{"id": "p1", "payload": map[string]any{"text": "a", "source_doc_id": "d1", "prop_title": "AppA/source/main.cs", "total_chunks": "1"}},
+		{"id": "p2", "payload": map[string]any{"text": "b", "source_doc_id": "d2", "prop_title": "AppB/source/index.ts", "total_chunks": "1"}},
+	}
+	h.qd.count[models.CollectionSourceCode] = 2
+	h.qd.mu.Unlock()
+
+	body := bodyString(t, h.get("/sources/s1/items"))
+	if !strings.Contains(body, "<details>") || !strings.Contains(body, "AppB") {
+		t.Fatal("the items page shows no folder tree")
+	}
+	if strings.Contains(body, "<details open") {
+		t.Error("folders are expanded; they should start collapsed")
+	}
+}
+
 // ── Experience page ──────────────────────────────────────────────────────────
 
 func TestHandleExperiencePageRenders(t *testing.T) {
