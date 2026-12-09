@@ -175,7 +175,7 @@ source_sync(request: { mode: "trigger", source_ids: [str] })
 ```
 
 - **`status`** lists every source (or just `source_ids`) with `id`, `name`, `type`, `disabled`, `sync_status` (`idle`, `syncing`, `completed`, `failed`), `last_synced_at`, `sync_error` / `sync_error_phase` when the last sync failed, and live `progress` (`phase`, `current`, `total`) while a sync runs. IDs that match no source are listed under `not_found`. Source config is never returned.
-- **`trigger`** starts the given sources syncing in the background (at most 4 at once, same as **Sync All** on the Sources page) and returns immediately with one outcome per ID: `started`, `already_syncing`, `disabled`, `not_found` or `live_not_synced`. Poll `status` until `sync_status` is `completed` or `failed`.
+- **`trigger`** starts the given sources syncing in the background (as many at once as the picker beside **Sync All** allows, 4 by default; the rest wait their turn) and returns immediately with one outcome per ID: `started`, `already_syncing`, `disabled`, `not_found` or `live_not_synced`. Poll `status` until `sync_status` is `completed` or `failed`.
 - Pipeline Run and Pull Request sources are never synced: `status` reports them as `live`, and `trigger` answers `live_not_synced`. Their tools read the provider on every call.
 
 ```
