@@ -38,6 +38,7 @@ type fakeQdrant struct {
 
 	deleteFilterCalls []string // collections DeleteByFilter was called against
 	failDeletes       bool     // answer deletes with HTTP 500
+	failList          bool     // answer GET /collections with HTTP 503
 	createCalls       []string
 	deleteCollCalls   []string
 	indexCalls        []string // collections a payload index was created on
@@ -62,6 +63,9 @@ func (q *fakeQdrant) handler() http.HandlerFunc {
 			return strings.TrimSuffix(name, suffix)
 		}
 		switch {
+		case r.Method == http.MethodGet && path == "/collections" && q.failList:
+			http.Error(w, `{"status":{"error":"down"}}`, http.StatusServiceUnavailable)
+
 		case r.Method == http.MethodGet && path == "/collections":
 			var list []map[string]any
 			for name := range q.collections {

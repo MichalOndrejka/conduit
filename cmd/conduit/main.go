@@ -89,21 +89,23 @@ func main() {
 		log.Printf("warning: could not reconcile stale sync state: %v", err)
 	}
 
-	// An embedding model change made outside Settings (env var, edited
-	// config.json) makes existing vectors incompatible; drop them now rather
-	// than letting new syncs mix two models in one collection.
+	// An embedding model, dimensions or max input tokens change made outside
+	// Settings (env var, edited config.json) makes existing vectors stale;
+	// drop them now rather than letting new syncs mix them with new ones.
 	reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), 30*time.Second)
 	changed, prev, err := embedstate.Reconcile(reconcileCtx, dataDir, cfg.Embedding, vectors, sourceStore)
 	cancelReconcile()
 	switch {
 	case changed && err != nil:
-		log.Printf("WARNING: embedding model changed (%s/%d → %s/%d) but dropping old vectors failed: %v — "+
-			"all sources are flagged for reindex; will retry on next start",
-			prev.Model, prev.Dimensions, cfg.Embedding.Model, cfg.Embedding.Dimensions, err)
+		log.Printf("WARNING: embedding settings changed (model/dimensions/max input tokens %s/%d/%d → %s/%d/%d) "+
+			"but dropping old vectors failed: %v — all sources are flagged for reindex; will retry on next start",
+			prev.Model, prev.Dimensions, prev.MaxInputTokens,
+			cfg.Embedding.Model, cfg.Embedding.Dimensions, cfg.Embedding.MaxInputTokens, err)
 	case changed:
-		log.Printf("WARNING: embedding model changed (%s/%d → %s/%d): dropped all collections, "+
-			"including experience memories — re-sync every source",
-			prev.Model, prev.Dimensions, cfg.Embedding.Model, cfg.Embedding.Dimensions)
+		log.Printf("WARNING: embedding settings changed (model/dimensions/max input tokens %s/%d/%d → %s/%d/%d): "+
+			"dropped all collections, including experience memories — re-sync every source",
+			prev.Model, prev.Dimensions, prev.MaxInputTokens,
+			cfg.Embedding.Model, cfg.Embedding.Dimensions, cfg.Embedding.MaxInputTokens)
 	case err != nil:
 		log.Printf("warning: could not check embedding model state: %v", err)
 	}

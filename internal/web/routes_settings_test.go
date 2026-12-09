@@ -112,6 +112,83 @@ func TestHandleSettingsEmbeddingModelChangeDropsCollectionsAndFlagsReindex(t *te
 	}
 }
 
+func TestHandleSettingsEmbeddingMaxInputTokensChangeDropsEverything(t *testing.T) {
+	h := newHarness(t)
+	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "A", SyncStatus: "completed"})
+	h.qd.mu.Lock()
+	h.qd.collections[models.CollectionBacklog] = true
+	h.qd.collections[models.CollectionExperience] = true
+	h.qd.deleteCollCalls = nil
+	h.qd.mu.Unlock()
+
+	resp := h.postForm("/settings/embedding", url.Values{
+		"model": {h.cfg.Embedding.Model}, "base_url": {h.cfg.Embedding.BaseURL},
+		"dimensions": {"3"}, "max_input_tokens": {"512"},
+	})
+	if loc := resp.Header.Get("Location"); loc != "/settings?notice=embedding_saved_dropped" {
+		t.Fatalf("Location = %q, want embedding_saved_dropped", loc)
+	}
+	if h.cfg.Embedding.MaxInputTokens != 512 {
+		t.Errorf("MaxInputTokens = %d, want 512", h.cfg.Embedding.MaxInputTokens)
+	}
+	if got, _ := h.sources.Get("s1"); got.SyncStatus != "needs-reindex" {
+		t.Errorf("SyncStatus = %q, want needs-reindex", got.SyncStatus)
+	}
+	if st, ok, err := embedstate.Load(config.DataDir(h.cfg)); err != nil || !ok || st.MaxInputTokens != 512 {
+		t.Errorf("embedding state = %+v (ok=%v, err=%v), want 512 recorded", st, ok, err)
+	}
+	h.qd.mu.Lock()
+	defer h.qd.mu.Unlock()
+	dropped := map[string]bool{}
+	for _, c := range h.qd.deleteCollCalls {
+		dropped[c] = true
+	}
+	if !dropped[models.CollectionBacklog] || !dropped[models.CollectionExperience] {
+		t.Errorf("deleteCollCalls = %v, want source and experience collections dropped", h.qd.deleteCollCalls)
+	}
+}
+
+func TestHandleSettingsEmbeddingDropFailureIsReportedAndRetried(t *testing.T) {
+	h := newHarness(t)
+	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "A", SyncStatus: "completed"})
+	dataDir := config.DataDir(h.cfg)
+	if err := embedstate.Save(dataDir, h.cfg.Embedding); err != nil {
+		t.Fatal(err)
+	}
+	h.qd.mu.Lock()
+	h.qd.collections[models.CollectionBacklog] = true
+	h.qd.failList = true
+	h.qd.mu.Unlock()
+
+	form := url.Values{
+		"model": {"new-model"}, "base_url": {h.cfg.Embedding.BaseURL},
+		"dimensions": {"3"}, "max_input_tokens": {"8192"},
+	}
+	resp := h.postForm("/settings/embedding", form)
+	if loc := resp.Header.Get("Location"); loc != "/settings?notice=embedding_saved_drop_failed" {
+		t.Fatalf("Location = %q, want embedding_saved_drop_failed", loc)
+	}
+	if got, _ := h.sources.Get("s1"); got.SyncStatus != "needs-reindex" {
+		t.Errorf("SyncStatus = %q, want needs-reindex even though the drop failed", got.SyncStatus)
+	}
+	// The old state stays recorded, so the startup check retries the drop.
+	if st, _, _ := embedstate.Load(dataDir); st.Model != "test-model" {
+		t.Errorf("recorded model = %q, want the old one kept", st.Model)
+	}
+
+	// Saving the same settings again, with Qdrant back, retries the drop.
+	h.qd.mu.Lock()
+	h.qd.failList = false
+	h.qd.mu.Unlock()
+	resp = h.postForm("/settings/embedding", form)
+	if loc := resp.Header.Get("Location"); loc != "/settings?notice=embedding_saved_dropped" {
+		t.Fatalf("retry Location = %q, want embedding_saved_dropped", loc)
+	}
+	if st, _, _ := embedstate.Load(dataDir); st.Model != "new-model" {
+		t.Errorf("recorded model = %q, want new-model after the retry", st.Model)
+	}
+}
+
 func TestHandleSettingsEmbeddingSaveFailureReturns500(t *testing.T) {
 	h := newHarness(t)
 	// Point config.Save at a directory that doesn't exist, so os.WriteFile

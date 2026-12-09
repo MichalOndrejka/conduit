@@ -27,7 +27,7 @@ are indented two spaces.
 
 ### Upgrade notes
 
-- The default Max input tokens is now 512, the limit of `nomic-embed-text-v2-moe`. A setup that never saved the Embedding settings re-embeds its sources on the next sync; one that saved 8192 keeps it, so set it to 512 in Settings → Embedding if you use that model.
+- The default Max input tokens is now 512, the limit of `nomic-embed-text-v2-moe`. A setup that never saved the Embedding settings re-embeds its sources on the next sync; one that saved 8192 keeps it, so set it to 512 in Settings → Embedding if you use that model. Saving that change drops the embeddings of every source and every experience memory, and you then re-sync every source.
 
 ### Added
 
@@ -37,11 +37,15 @@ are indented two spaces.
 ### Changed
 
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
+- Changing Max input tokens, in Settings or with `EMBEDDING_MAX_INPUT_TOKENS`, now drops the embeddings of every source and every experience memory and marks the sources for re-index, as changing the model or dimensions does. Before, the old embeddings stayed and the sources list didn't show they needed a re-sync.
+- Saving a change to the embedding base URL, model, dimensions or max input tokens in Settings now asks for confirmation first, because it drops every source embedding and experience memory.
 
 ### Fixed
 
 - The default Max input tokens was 8192, but `nomic-embed-text-v2-moe` accepts only 512, so long chunks failed to embed.
 - Lowering Max input tokens in Settings now takes effect on the next sync; before, chunks kept their old size until a restart and were cut short when embedded.
+- If Settings couldn't drop the old embeddings after an embedding change (for example, Qdrant was unreachable), it reported them as dropped and never tried again. It now shows an error, keeps the sources marked for re-index, and retries on the next save or restart.
+- A sync with an embedding model of another vector size emptied the source type's collection before it fetched anything, so a sync that then failed left every source of that type with no embeddings. The collection is now replaced only after every embedding of the sync has succeeded.
 
 ### Security
 

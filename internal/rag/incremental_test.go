@@ -23,6 +23,8 @@ type incHarness struct {
 	cfg     *config.AppConfig
 	qd      *ragtest.Qdrant
 	embeds  atomic.Int32 // embedding calls, the probe excluded
+	dims    atomic.Int32 // vector size the embedding server returns, 3 when 0
+	failing atomic.Bool  // embedding calls, the probe excluded, fail
 	indexer *DocumentIndexer
 }
 
@@ -39,9 +41,17 @@ func newIncHarness(t *testing.T) *incHarness {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body.Input != "dimension probe" {
+			if h.failing.Load() {
+				http.Error(w, "embedding failed", http.StatusInternalServerError)
+				return
+			}
 			h.embeds.Add(1)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"embedding": []float32{float32(len(body.Input)), 1, 2}}}})
+		vector := []float32{float32(len(body.Input)), 1, 2}
+		for n := int(h.dims.Load()); len(vector) < n; {
+			vector = append(vector, 3)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"embedding": vector}}})
 	}))
 	t.Cleanup(embedSrv.Close)
 	qdSrv := httptest.NewServer(h.qd.Handler())
@@ -228,6 +238,36 @@ func TestIncrementalSettingsChangeReembedsEverything(t *testing.T) {
 	h.cfg.Embedding.Model = "m2" // a model not listed: no digest
 	if plan, _ := h.mustSync(docs); counts(plan) != [5]int{0, 2, 0, 0, 0} {
 		t.Errorf("after a model change = %v, want both re-embedded", counts(plan))
+	}
+}
+
+func TestIncrementalModelSizeChangeKeepsPointsUntilEmbedded(t *testing.T) {
+	h := newIncHarness(t)
+	docs := []models.SourceDocument{incDoc("a", "alpha"), incDoc("b", "beta")}
+	h.dims.Store(5)
+	h.mustSync(docs)
+	before := h.qd.Count(incColl, "", nil)
+
+	// A model with another vector size, and a sync that fails to embed.
+	h.dims.Store(3)
+	h.failing.Store(true)
+	if _, _, err := h.sync(docs, ApplyOptions{}); err == nil {
+		t.Fatal("want the embedding failure")
+	}
+	if n := h.qd.Count(incColl, "", nil); n != before || h.qd.Sizes[incColl] != 5 {
+		t.Fatalf("after a failed sync: %d points, size %d; want %d points, size 5 untouched", n, h.qd.Sizes[incColl], before)
+	}
+
+	h.failing.Store(false)
+	plan, res := h.mustSync(docs)
+	if counts(plan) != [5]int{0, 2, 0, 0, 0} {
+		t.Errorf("after the model change = %v, want both re-embedded", counts(plan))
+	}
+	if h.qd.Sizes[incColl] != 3 {
+		t.Errorf("collection size %d, want 3 (recreated for the new model)", h.qd.Sizes[incColl])
+	}
+	if n := h.qd.Count(incColl, "", nil); n != res.Chunks {
+		t.Errorf("points %d, want %d", n, res.Chunks)
 	}
 }
 
