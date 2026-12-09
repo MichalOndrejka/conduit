@@ -83,11 +83,11 @@ Change this if Ollama is running on a different host or port. Override with the 
 
 ### `dimensions`
 
-Vector dimensions. **Must match the model exactly.** Changing this drops all existing Qdrant collections and marks every source for re-indexing. Override with `EMBEDDING_DIMENSIONS`.
+Vector dimensions. **Must match the model exactly.** Changing it drops every embedding (see [Changing embedding model](#changing-embedding-model)). Override with `EMBEDDING_DIMENSIONS`.
 
 ### `max_input_tokens`
 
-Context window of your embedding model in tokens. Default `512` (matches `nomic-embed-text-v2-moe`; `nomic-embed-text` v1 takes `8192`, `text-embedding-3-small`/`-large` take `8191`). Check your model's card for the correct value. The app converts this to a character limit using a conservative 2 chars/token estimate, so chunks are never sent to the model in excess of its context window. Override with `EMBEDDING_MAX_INPUT_TOKENS`.
+Context window of your embedding model in tokens. Default `512` (matches `nomic-embed-text-v2-moe`; `nomic-embed-text` v1 takes `8192`, `text-embedding-3-small`/`-large` take `8191`). Check your model's card for the correct value. Conduit converts it to a character limit at 2 characters per token, so no chunk exceeds the model's context window. Changing it drops every embedding (see [Changing embedding model](#changing-embedding-model)). Override with `EMBEDDING_MAX_INPUT_TOKENS`.
 
 ---
 
@@ -158,7 +158,7 @@ How many chunks one `pattern_search` call scans before it stops and reports `"tr
 
 ### `parallel`
 
-How many sources sync at once, `1` to `8`. Default `4`. Every sync counts, whether it was started by **Sync All**, a source's **Sync** button, **Save & sync** or `source_sync trigger`; the rest wait as queued. Each running sync also makes up to the same number of embedding calls at once, and of preprocessing calls when preprocessing is on, so up to `parallel`² calls reach Ollama at once. Set it with the picker beside **Sync All** on the Sources page; it applies at once, also to syncs already queued.
+How many sources sync at once, `1` to `8`, default `4`, however each sync was started (**Sync All**, a source's **Sync**, **Save & sync**, `source_sync trigger`); the rest wait as queued. Each running sync also makes that many embedding calls at once, and as many preprocessing calls when preprocessing is on: up to `parallel`² calls reach Ollama at once. Set it with the picker beside **Sync All**; it applies at once, also to queued syncs.
 
 ---
 
@@ -206,17 +206,20 @@ directly to the internet.
 
 ## Changing embedding model
 
-When you change `model`, `dimensions` or `base_url` in Settings:
+Saving a new `model`, `dimensions`, `max_input_tokens` or `base_url` in
+Settings asks for confirmation, then:
 
-1. All Qdrant collections are dropped, including stored experience (memories).
-2. They are re-created empty with the new dimension.
-3. All source sync statuses are set to `needs-reindex`.
+1. Drops every Qdrant collection, experience memories included, and
+   re-creates them empty at the new dimension.
+2. Marks every source `needs-reindex`.
 
-Re-sync all sources after changing the embedding model.
+Re-sync every source afterwards. If Qdrant can't be reached, Settings says
+so and the next save or start retries the drop.
 
-A change made outside Settings (`EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS`
-env vars, an edited `config.json`) is detected at the next start and handled
-the same way, with a `WARNING` in the log.
+A new model, dimensions or max input tokens set outside Settings
+(`EMBEDDING_*` env vars, an edited `config.json`) is caught at the next start
+and handled the same way, with a `WARNING` in the log. A new base URL alone
+keeps the embeddings there, as the same model serves them.
 
 ---
 
