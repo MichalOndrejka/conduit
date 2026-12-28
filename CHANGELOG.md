@@ -60,6 +60,7 @@ are indented two spaces.
 - Sync All could run more syncs at once than the limit, such as 5 with a limit of 4, when a sync was already running, such as one started from a source's Sync button or by saving a source with Save & sync. All syncs now count against the one limit, and the ones waiting show as queued.
 - The Experience page didn't list the newest experiences first: it sorted each page on its own, so with more than 20 stored, a new one usually landed on a later page and looked as if it had never been saved. It now lists the newest first across every page, and shows an error instead of an empty list when Qdrant can't be read.
 - Reloading the Sources page during a sync restarted the banner's elapsed time from 0. The server now keeps when the current syncs began, so the time carries on across reloads and in every open tab.
+- A sync no longer fails with "payload is larger than allowed" when a commit changes thousands of files or a document has thousands of chunks: data is now sent to Qdrant in requests limited by size (8 MB) instead of by number of chunks.
 
 ### Security
 

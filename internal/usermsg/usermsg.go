@@ -72,6 +72,10 @@ func Explain(raw string, service Service, cfg *config.AppConfig) string {
 		return "The text sent to the embedding model is longer than the model accepts. " +
 			"In Settings → Embedding, set Max input tokens to the model's limit (512 for nomic-embed-text-v2-moe), then sync again."
 
+	case service == VectorStore && strings.Contains(lower, "larger than allowed"):
+		return "Qdrant rejected a request as larger than it allows. Raise Qdrant's service.max_request_size_mb " +
+			"(environment variable QDRANT__SERVICE__MAX_REQUEST_SIZE_MB; 32 by default), then sync again."
+
 	case modelMissingRe.MatchString(raw):
 		model := modelMissingRe.FindStringSubmatch(raw)[1]
 		return fmt.Sprintf("The model %q isn't installed in Ollama. Run \"ollama pull %s\", or correct the model name in Settings.", model, model)

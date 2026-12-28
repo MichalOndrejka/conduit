@@ -307,6 +307,7 @@ func TestIncrementalModelSizeChangeKeepsPointsWhenTheSwapFails(t *testing.T) {
 
 func TestIncrementalWriteFailureHeals(t *testing.T) {
 	h := newIncHarness(t)
+	h.indexer.store.maxUpsert = 32 << 10
 	var docs []models.SourceDocument
 	for _, id := range []string{"a", "b", "c"} {
 		docs = append(docs, incDoc(id, strings.Repeat(id+" text. ", 60)))
@@ -314,7 +315,7 @@ func TestIncrementalWriteFailureHeals(t *testing.T) {
 	h.mustSync(docs)
 	changed := make([]models.SourceDocument, len(docs))
 	for i, d := range docs {
-		changed[i] = incDoc(d.ID, strings.Repeat(d.ID+" new text. ", 700)) // one upsert batch each
+		changed[i] = incDoc(d.ID, strings.Repeat(d.ID+" new text. ", 700)) // several upsert requests each
 	}
 	h.qd.FailUpsertAfter = h.qd.Requests["PUT /collections/{name}/points"] + 1
 	if _, _, err := h.sync(changed, ApplyOptions{}); err == nil {

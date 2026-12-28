@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -377,33 +378,13 @@ func (d *DocumentIndexer) Apply(ctx context.Context, collection, sourceID string
 	}
 
 	// ── Write changed documents, each followed by its stale points ─────────
-	const batchSize = 100
 	embeddedDocs := map[int]bool{}
 	for _, di := range docOf {
 		embeddedDocs[di] = true
 	}
-	start := 0
-	for start < len(points) {
-		// A batch holds whole documents, up to batchSize points — or one
-		// larger document alone.
-		end := start
-		for end < len(points) {
-			docEnd := end
-			for docEnd < len(points) && docOf[docEnd] == docOf[end] {
-				docEnd++
-			}
-			if end > start && docEnd-start > batchSize {
-				break
-			}
-			end = docEnd
-		}
-		for i := start; i < end; i += batchSize {
-			if err := d.store.Upsert(ctx, collection, points[i:min(i+batchSize, end)]); err != nil {
-				return res, err
-			}
-		}
-		// The batch's documents are written: their points from before that
-		// this sync didn't overwrite (fewer chunks now, or the one-chunk ↔
+	err = d.store.UpsertGroups(ctx, collection, points, docOf, func(start, end int) error {
+		// These documents are written: their points from before that this
+		// sync didn't overwrite (fewer chunks now, or the one-chunk ↔
 		// several-chunks ID change) go at once.
 		written := map[string]bool{}
 		for _, p := range points[start:end] {
@@ -423,10 +404,10 @@ func (d *DocumentIndexer) Apply(ctx context.Context, collection, sourceID string
 				i++
 			}
 		}
-		if err := d.deleteIDs(ctx, collection, stale); err != nil {
-			return res, err
-		}
-		start = end
+		return d.deleteIDs(ctx, collection, stale)
+	})
+	if err != nil {
+		return res, err
 	}
 	// Documents that now have no chunks at all (empty text) lose every point.
 	var emptied []string
@@ -493,38 +474,42 @@ func (d *DocumentIndexer) rewritePayloads(ctx context.Context, collection string
 	for i := range plan.MetaOnly {
 		doc := &plan.MetaOnly[i]
 		stored := plan.state.Docs[doc.ID]
-		existing, err := d.store.RetrieveWithVectors(ctx, collection, stored.PointIDs)
-		if err != nil {
-			return total, err
-		}
-		if len(existing) != stored.Chunks {
-			return total, fmt.Errorf("%w: document %s has %d of its %d points", ErrIndexChanged, doc.ID, len(existing), stored.Chunks)
-		}
 		meta, metaHash := metaPayload(doc), MetaHash(doc)
-		points := make([]Point, 0, len(existing))
-		for _, p := range existing {
-			var vector []float32
-			if err := json.Unmarshal(p.Vector, &vector); err != nil || len(vector) == 0 {
-				return total, fmt.Errorf("document %s: reading a stored vector: %v", doc.ID, err)
+		// Read in pages: every chunk repeats the document's metadata, so a
+		// large document is too much to hold at once.
+		for ids := range slices.Chunk(stored.PointIDs, 100) {
+			existing, err := d.store.RetrieveWithVectors(ctx, collection, ids)
+			if err != nil {
+				return total, err
 			}
-			payload := make(map[string]any, len(meta)+9)
-			for k, v := range meta {
-				payload[k] = v
+			if len(existing) != len(ids) {
+				return total, fmt.Errorf("%w: document %s has %d of %d points", ErrIndexChanged, doc.ID, len(existing), len(ids))
 			}
-			for _, k := range []string{models.PayloadText, models.PayloadIndexedAtMs, models.PayloadSourceDocID,
-				models.PayloadChunkIndex, models.PayloadTotalChunks, models.PayloadContentHash, models.PayloadIndexFP} {
-				if v, ok := p.Payload[k]; ok {
+			points := make([]Point, 0, len(existing))
+			for _, p := range existing {
+				var vector []float32
+				if err := json.Unmarshal(p.Vector, &vector); err != nil || len(vector) == 0 {
+					return total, fmt.Errorf("document %s: reading a stored vector: %v", doc.ID, err)
+				}
+				payload := make(map[string]any, len(meta)+9)
+				for k, v := range meta {
 					payload[k] = v
 				}
+				for _, k := range []string{models.PayloadText, models.PayloadIndexedAtMs, models.PayloadSourceDocID,
+					models.PayloadChunkIndex, models.PayloadTotalChunks, models.PayloadContentHash, models.PayloadIndexFP} {
+					if v, ok := p.Payload[k]; ok {
+						payload[k] = v
+					}
+				}
+				payload[models.PayloadMetaHash] = metaHash
+				payload[models.PayloadFetchKey] = doc.FetchKey
+				points = append(points, Point{ID: IDString(p.ID), Vector: vector, Payload: payload})
 			}
-			payload[models.PayloadMetaHash] = metaHash
-			payload[models.PayloadFetchKey] = doc.FetchKey
-			points = append(points, Point{ID: IDString(p.ID), Vector: vector, Payload: payload})
+			if err := d.store.Upsert(ctx, collection, points); err != nil {
+				return total, err
+			}
+			total += len(points)
 		}
-		if err := d.store.Upsert(ctx, collection, points); err != nil {
-			return total, err
-		}
-		total += len(points)
 	}
 	return total, nil
 }

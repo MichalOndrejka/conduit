@@ -28,6 +28,9 @@ type Qdrant struct {
 	// succeeded.
 	FailUpsertAfter int
 	upserts         int
+	// MaxUpsertBytes, when > 0, makes upserts with a larger body fail, as
+	// Qdrant's request size limit does.
+	MaxUpsertBytes int64
 }
 
 func New() *Qdrant {
@@ -189,6 +192,12 @@ func (q *Qdrant) Handler() http.Handler {
 				Vector  []float32      `json:"vector"`
 				Payload map[string]any `json:"payload"`
 			} `json:"points"`
+		}
+		if q.MaxUpsertBytes > 0 && r.ContentLength > q.MaxUpsertBytes {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"status": map[string]any{"error": fmt.Sprintf(
+				"Payload error: JSON payload (%d bytes) is larger than allowed (limit: %d bytes).", r.ContentLength, q.MaxUpsertBytes)}})
+			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if q.FailUpsertAfter > 0 && q.upserts >= q.FailUpsertAfter {

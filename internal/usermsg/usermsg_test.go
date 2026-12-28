@@ -36,6 +36,8 @@ func TestExplain(t *testing.T) {
 			Source, nil, []string{"https://ado.corp", "certificate authority"}},
 		{"embedding unreachable", `Post "http://localhost:11434/v1/embeddings": dial tcp [::1]:11434: connectex: No connection could be made because the target machine actively refused it.`,
 			Unknown, cfg, []string{"embedding service", "http://localhost:11434", "running"}},
+		{"qdrant request too large", `qdrant PUT /collections/c/points: HTTP 400: {"status":{"error":"Payload error: JSON payload (40894464 bytes) is larger than allowed (limit: 33554432 bytes)."}}`,
+			Unknown, nil, []string{"Qdrant", "max_request_size_mb"}},
 		{"qdrant unreachable by host", `Get "http://qdrant.local:6333/": dial tcp: lookup qdrant.local: no such host`,
 			Unknown, cfg, []string{"Qdrant", "http://qdrant.local:6333"}},
 		{"preprocessing unreachable by host", `Post "http://llm.local:11434/v1/x": dial tcp: connection refused`,
