@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // UMAP layout parameters, as umap-learn's defaults: 15 neighbours, and the
@@ -20,7 +21,42 @@ const (
 	umapSeed      = 42 // the same input always gives the same picture
 	// umapManyPoints is where the layout switches to fewer epochs.
 	umapManyPoints = 2000
+	// umapSnapshotEvery is how many epochs pass between the positions a
+	// UMAPProgress is given.
+	umapSnapshotEvery = 4
 )
+
+// UMAPProgress follows a UMAP2D call from other goroutines while it runs.
+// The zero value is ready to use.
+type UMAPProgress struct {
+	found  atomic.Int64
+	coords atomic.Pointer[[][2]float64]
+}
+
+// Found is how many vectors have had their nearest neighbours found.
+func (p *UMAPProgress) Found() int { return int(p.found.Load()) }
+
+// Coords is the layout's latest positions, nil until the layout starts.
+// The caller must not change them.
+func (p *UMAPProgress) Coords() [][2]float64 {
+	if c := p.coords.Load(); c != nil {
+		return *c
+	}
+	return nil
+}
+
+func (p *UMAPProgress) addFound() {
+	if p != nil {
+		p.found.Add(1)
+	}
+}
+
+func (p *UMAPProgress) snapshot(pos [][2]float64) {
+	if p != nil {
+		c := slices.Clone(pos)
+		p.coords.Store(&c)
+	}
+}
 
 // UMAP2D projects vectors to 2D with UMAP (McInnes et al.): it links each
 // vector to its nearest neighbours by cosine similarity, then lays that
@@ -30,19 +66,20 @@ const (
 // The neighbour search runs on workers goroutines; the layout on one, from
 // a PCA start and a fixed seed, so the result is deterministic. It returns
 // ctx's error as soon as ctx ends. Fewer than four vectors have no
-// neighbourhood to keep: they get PCA2D.
-func UMAP2D(ctx context.Context, vectors [][]float32, workers int) ([][2]float64, error) {
+// neighbourhood to keep: they get PCA2D. progress, if not nil, is kept up
+// to date as it runs.
+func UMAP2D(ctx context.Context, vectors [][]float32, workers int, progress *UMAPProgress) ([][2]float64, error) {
 	n := len(vectors)
 	if n < 4 {
 		return PCA2D(vectors), nil
 	}
 	k := min(umapNeighbors, n-1)
-	knn, err := nearestNeighbors(ctx, unitRows(vectors), k, max(workers, 1))
+	knn, err := nearestNeighbors(ctx, unitRows(vectors), k, max(workers, 1), progress)
 	if err != nil {
 		return nil, err
 	}
 	edges := fuzzyGraph(knn, k)
-	return layout(ctx, edges, PCA2D(vectors))
+	return layout(ctx, edges, PCA2D(vectors), progress)
 }
 
 // unitRows returns the vectors scaled to length 1, so that a dot product
@@ -75,7 +112,7 @@ type neighbor struct {
 // nearestNeighbors finds each row's k nearest other rows by cosine
 // distance, nearest first, comparing every pair: exact, and quick enough
 // for the few thousand vectors a map shows.
-func nearestNeighbors(ctx context.Context, rows [][]float32, k, workers int) ([][]neighbor, error) {
+func nearestNeighbors(ctx context.Context, rows [][]float32, k, workers int, progress *UMAPProgress) ([][]neighbor, error) {
 	n := len(rows)
 	out := make([][]neighbor, n)
 	next := make(chan int)
@@ -86,6 +123,7 @@ func nearestNeighbors(ctx context.Context, rows [][]float32, k, workers int) ([]
 			defer wg.Done()
 			for i := range next {
 				out[i] = rowNeighbors(rows, i, k)
+				progress.addFound()
 			}
 		}()
 	}
@@ -228,7 +266,7 @@ func sortEdges(edges []edge) {
 // each edge pulls its ends together as often as its weight says, and each
 // pull comes with a few pushes away from random points. It starts from the
 // PCA projection scaled to ±10, as umap-learn starts from its spectral one.
-func layout(ctx context.Context, edges []edge, init [][2]float64) ([][2]float64, error) {
+func layout(ctx context.Context, edges []edge, init [][2]float64, progress *UMAPProgress) ([][2]float64, error) {
 	n := len(init)
 	rng := rand.New(rand.NewPCG(umapSeed, umapSeed))
 	pos := make([][2]float64, n)
@@ -279,6 +317,9 @@ func layout(ctx context.Context, edges []edge, init [][2]float64) ([][2]float64,
 	for epoch := range epochs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if epoch%umapSnapshotEvery == 0 {
+			progress.snapshot(pos)
 		}
 		alpha := 1 - float64(epoch)/float64(epochs)
 		for i, e := range kept {

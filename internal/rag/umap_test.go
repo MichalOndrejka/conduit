@@ -65,7 +65,7 @@ func cmpFloat(a, b float64) int {
 // Six separate groups: two linear axes can't keep them apart, UMAP can.
 func TestUMAP2DKeepsClustersApartWherePCAMixesThem(t *testing.T) {
 	vectors, labels := clusters(6, 40, 64, 0.15)
-	coords, err := UMAP2D(context.Background(), vectors, 4)
+	coords, err := UMAP2D(context.Background(), vectors, 4, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestUMAP2DKeepsClustersApartWithManyPoints(t *testing.T) {
 		t.Skip("a few seconds")
 	}
 	vectors, labels := clusters(8, umapManyPoints/8+50, 128, 0.2)
-	coords, err := UMAP2D(context.Background(), vectors, 8)
+	coords, err := UMAP2D(context.Background(), vectors, 8, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +103,11 @@ func TestUMAP2DKeepsClustersApartWithManyPoints(t *testing.T) {
 
 func TestUMAP2DIsDeterministic(t *testing.T) {
 	vectors, _ := clusters(3, 20, 16, 0.2)
-	a, err := UMAP2D(context.Background(), vectors, 1)
+	a, err := UMAP2D(context.Background(), vectors, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := UMAP2D(context.Background(), vectors, 8)
+	b, err := UMAP2D(context.Background(), vectors, 8, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestUMAP2DStopsWhenCancelled(t *testing.T) {
 	vectors, _ := clusters(3, 30, 16, 0.2)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := UMAP2D(ctx, vectors, 2); !errors.Is(err, context.Canceled) {
+	if _, err := UMAP2D(ctx, vectors, 2, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
@@ -130,21 +130,45 @@ func TestUMAPLayoutStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	edges := []edge{{0, 1, 1}, {1, 0, 1}}
-	if _, err := layout(ctx, edges, make([][2]float64, 2)); !errors.Is(err, context.Canceled) {
+	if _, err := layout(ctx, edges, make([][2]float64, 2), nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+// Progress counts every vector and ends on positions for all of them, and
+// following it doesn't change the result.
+func TestUMAP2DReportsProgress(t *testing.T) {
+	vectors, _ := clusters(3, 20, 16, 0.2)
+	var progress UMAPProgress
+	if progress.Found() != 0 || progress.Coords() != nil {
+		t.Fatal("progress before the start")
+	}
+	followed, err := UMAP2D(context.Background(), vectors, 2, &progress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.Found() != len(vectors) || len(progress.Coords()) != len(vectors) {
+		t.Errorf("found %d, %d positions; want %d of each", progress.Found(), len(progress.Coords()), len(vectors))
+	}
+	plain, err := UMAP2D(context.Background(), vectors, 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(followed, plain) {
+		t.Error("following the progress changed the layout")
 	}
 }
 
 func TestUMAP2DSmallAndDegenerateInput(t *testing.T) {
 	for _, vectors := range [][][]float32{nil, {{1, 0}}, {{1, 0}, {0, 1}, {1, 1}}} {
-		coords, err := UMAP2D(context.Background(), vectors, 2)
+		coords, err := UMAP2D(context.Background(), vectors, 2, nil)
 		if err != nil || len(coords) != len(vectors) {
 			t.Errorf("%d vectors: %d coordinates, %v", len(vectors), len(coords), err)
 		}
 	}
 	// Identical and zero vectors: no NaN from zero distances.
 	same := [][]float32{{1, 1}, {1, 1}, {1, 1}, {1, 1}, {0, 0}, {0, 0}}
-	coords, err := UMAP2D(context.Background(), same, 2)
+	coords, err := UMAP2D(context.Background(), same, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +183,7 @@ func BenchmarkUMAP2D(b *testing.B) {
 	vectors, _ := clusters(20, 200, 768, 0.3) // a 20-source map
 	b.ResetTimer()
 	for range b.N {
-		if _, err := UMAP2D(context.Background(), vectors, 8); err != nil {
+		if _, err := UMAP2D(context.Background(), vectors, 8, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
