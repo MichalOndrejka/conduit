@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"runtime"
 	"sync"
@@ -51,11 +52,12 @@ type mapSample struct {
 
 // clustersJob computes a sample's Clusters view in the background.
 type clustersJob struct {
-	sample *mapSample
-	cancel context.CancelFunc
-	done   chan struct{} // closed when coords or err is set
-	coords [][2]float64
-	err    error
+	sample   *mapSample
+	cancel   context.CancelFunc
+	progress rag.UMAPProgress // while it computes
+	done     chan struct{}    // closed when coords or err is set
+	coords   [][2]float64
+	err      error
 }
 
 // vectorMaps holds, per map kind (sources or experience), the current
@@ -82,8 +84,11 @@ func newVectorMaps() *vectorMaps {
 
 // handleMapData serves a map's points: ?kind=experience for the experience
 // collection, else every synced source; ?method=umap for the Clusters view,
-// else Linear. Clusters answers {"status":"computing"} until its
-// background job is done; the page asks again.
+// else Linear. Until its background job is done, Clusters answers
+// {"status":"computing"} with how far it is, and the page asks again:
+// "found" points have their neighbours, and "coords" has every point's
+// position so far, in the order of Linear's points, once they move.
+// "sample" identifies the sample, so the page can tell when it changed.
 func (s *Server) handleMapData(w http.ResponseWriter, r *http.Request) {
 	if qdrant := s.health.Qdrant(); qdrant.Status != "ready" {
 		msg := "unreachable"
@@ -109,7 +114,7 @@ func (s *Server) handleMapData(w http.ResponseWriter, r *http.Request) {
 	}
 	if method == mapLinear {
 		sample.linearOnce.Do(func() { sample.linear = rag.PCA2D(sample.vectors) })
-		writeJSON(w, map[string]any{"points": placed(sample.points, sample.linear), "method": mapLinear})
+		writeJSON(w, map[string]any{"points": placed(sample.points, sample.linear), "method": mapLinear, "sample": sample.version})
 		return
 	}
 
@@ -117,7 +122,10 @@ func (s *Server) handleMapData(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-job.done:
 	default:
-		writeJSON(w, map[string]any{"status": "computing", "method": mapClusters})
+		writeJSON(w, map[string]any{
+			"status": "computing", "method": mapClusters, "sample": sample.version,
+			"found": job.progress.Found(), "coords": rounded(job.progress.Coords()),
+		})
 		return
 	}
 	if job.err != nil {
@@ -125,7 +133,17 @@ func (s *Server) handleMapData(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"error": job.err.Error(), "method": mapClusters})
 		return
 	}
-	writeJSON(w, map[string]any{"points": placed(sample.points, job.coords), "method": mapClusters})
+	writeJSON(w, map[string]any{"points": placed(sample.points, job.coords), "method": mapClusters, "sample": sample.version})
+}
+
+// rounded is coords to three decimals, plenty for a frame of the animation
+// and a third of the bytes.
+func rounded(coords [][2]float64) [][2]float64 {
+	out := make([][2]float64, len(coords))
+	for i, c := range coords {
+		out[i] = [2]float64{math.Round(c[0]*1000) / 1000, math.Round(c[1]*1000) / 1000}
+	}
+	return out
 }
 
 // placed is points at coords.
@@ -301,7 +319,7 @@ func (m *vectorMaps) run(ctx context.Context, job *clustersJob) {
 		job.err = ctx.Err()
 		return
 	}
-	job.coords, job.err = rag.UMAP2D(ctx, job.sample.vectors, m.workers)
+	job.coords, job.err = rag.UMAP2D(ctx, job.sample.vectors, m.workers, &job.progress)
 }
 
 // forget drops kind's job if it is still job.

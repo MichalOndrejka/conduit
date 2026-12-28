@@ -33,7 +33,7 @@ are indented two spaces.
 
 ### Added
 
-- The vector map has a **Clusters** view beside **Linear**: a UMAP projection that places each vector next to the ones most similar in meaning, so topics form separate groups. It is computed in the background on the first visit, with the loading animation, and kept until a sync changes the data.
+- The vector map has a **Clusters** view beside **Linear**: a UMAP projection that places each vector next to the ones most similar in meaning, so topics form separate groups. It is computed in the background on the first visit and kept until a sync changes the data. While it computes you can watch it: points pop in as their neighbours are found, then drift into their clusters.
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
 - The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first, in pages of 20. The page also shows the day each experience was stored.

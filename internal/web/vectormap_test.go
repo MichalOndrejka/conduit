@@ -10,14 +10,18 @@ import (
 	"time"
 
 	"github.com/MichalOndrejka/conduit/internal/models"
+	"github.com/MichalOndrejka/conduit/internal/rag"
 )
 
 type mapResponse struct {
-	Points      []mapPoint `json:"points"`
-	Method      string     `json:"method"`
-	Status      string     `json:"status"`
-	Error       string     `json:"error"`
-	QdrantError string     `json:"qdrant_error"`
+	Points      []mapPoint   `json:"points"`
+	Method      string       `json:"method"`
+	Status      string       `json:"status"`
+	Sample      string       `json:"sample"`
+	Found       int          `json:"found"`
+	Coords      [][2]float64 `json:"coords"`
+	Error       string       `json:"error"`
+	QdrantError string       `json:"qdrant_error"`
 }
 
 func getMap(t *testing.T, h *harness, query string) mapResponse {
@@ -97,6 +101,35 @@ func TestMapClustersViewIsComputedInTheBackground(t *testing.T) {
 	h.qd.mu.Unlock()
 	if calls != 1 {
 		t.Errorf("Qdrant sampled %d times, want once for both views and every visit", calls)
+	}
+}
+
+// While Clusters computes, the page gets how far it is, for the same sample
+// as Linear.
+func TestMapReportsClustersProgress(t *testing.T) {
+	h := newHarness(t)
+	mapSource(t, h, time.Now(), 12)
+	linear := getMap(t, h, "")
+
+	h.server.maps.mu.Lock()
+	sample := h.server.maps.samples["sources"]
+	job := &clustersJob{sample: sample, cancel: func() {}, done: make(chan struct{})}
+	h.server.maps.jobs["sources"] = job
+	h.server.maps.mu.Unlock()
+
+	got := getMap(t, h, "method=umap")
+	if got.Status != "computing" || got.Found != 0 || len(got.Coords) != 0 {
+		t.Errorf("before the start: status %q, found %d, %d coords", got.Status, got.Found, len(got.Coords))
+	}
+	if _, err := rag.UMAP2D(context.Background(), sample.vectors, 1, &job.progress); err != nil {
+		t.Fatal(err)
+	}
+	got = getMap(t, h, "method=umap")
+	if got.Status != "computing" || got.Found != 12 || len(got.Coords) != 12 {
+		t.Errorf("under way: status %q, found %d, %d coords; want 12 of each", got.Status, got.Found, len(got.Coords))
+	}
+	if got.Sample == "" || got.Sample != linear.Sample {
+		t.Errorf("sample %q, want Linear's %q", got.Sample, linear.Sample)
 	}
 }
 
