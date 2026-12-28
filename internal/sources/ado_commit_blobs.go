@@ -68,7 +68,7 @@ func (a *APISource) blobsZip(ctx context.Context, client *http.Client, repoBase 
 		if err != nil {
 			return nil, fmt.Errorf("reading blob %s from zip: %w", sha, err)
 		}
-		out[sha] = string(data)
+		out[sha] = textOf(data)
 	}
 
 	var missing []string

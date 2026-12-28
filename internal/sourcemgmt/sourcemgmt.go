@@ -26,13 +26,15 @@ import (
 // a Qdrant collection (not provider-specific).
 type TypeInfo struct{ Value, Label, Description string }
 
-// Types drives the UI's type-picker tiles and the MCP tool's type list.
+// Types drives the UI's type-picker tiles and the MCP tool's type list. A
+// Label is the type's search tool name in Title Case (search_source_code →
+// Source Code), the one name every page, message and doc uses for it.
 var Types = []TypeInfo{
-	{models.SourceBacklog, "Backlog", "Bugs, tasks, defects and issues being worked on, from a work-tracking system. Requirements, stories and test cases go in Requirements."},
-	{models.SourceRequirements, "Requirements", "Product and software requirements, risks, specifications and test cases."},
-	{models.SourceGitCommits, "Commit History", "Commit history and messages from a repository."},
-	{models.SourcePipelineRun, "Pipeline Runs", "Build pipelines whose runs, steps, logs and tests are read live. Not synced."},
-	{models.SourcePullRequest, "Pull Requests", "A repository whose pull requests, diffs and comment threads are read live. Not synced."},
+	{models.SourceBacklog, "Backlog", "Bugs, tasks, defects and issues being worked on, from a work-tracking system. Requirements, stories and test cases go in a Requirement source."},
+	{models.SourceRequirements, "Requirement", "Product and software requirements, risks, specifications and test cases."},
+	{models.SourceGitCommits, "Commit", "Commit history and messages from a repository."},
+	{models.SourcePipelineRun, "Pipeline Run", "Build pipelines whose runs, steps, logs and tests are read live. Not synced."},
+	{models.SourcePullRequest, "Pull Request", "A repository whose pull requests, diffs and comment threads are read live. Not synced."},
 	{models.SourceCodeRepo, "Source Code", "Application source files from a repository."},
 	{models.SourceTestCodeRepo, "Test Code", "Automated test and spec files from a repository."},
 	{models.SourceDocumentation, "Documentation", "Wiki pages or documentation files from a repository."},
@@ -117,7 +119,7 @@ func Validate(srcType string, cfg map[string]string) string {
 		}
 		if srcType == models.SourcePipelineRun {
 			if cfg["Platform"] != "ado" {
-				return "Pipeline Runs sources require the Azure DevOps provider."
+				return "Pipeline Run sources require the Azure DevOps provider."
 			}
 			ids, folder := strings.TrimSpace(cfg["DefinitionId"]), strings.TrimSpace(cfg["PipelineFolder"])
 			switch {
@@ -146,15 +148,15 @@ func Validate(srcType string, cfg map[string]string) string {
 		}
 		if srcType == models.SourcePullRequest {
 			if cfg["Platform"] != "ado" {
-				return "Pull Requests sources require the Azure DevOps provider."
+				return "Pull Request sources require the Azure DevOps provider."
 			}
 			if strings.TrimSpace(cfg["AdoRepo"]) == "" {
-				return "Repository is required for Pull Requests sources."
+				return "Repository is required for Pull Request sources."
 			}
 		}
 		if srcType == models.SourceGitCommits {
 			if _, ok := sources.AdoRepoAPIBase(cfg["Url"]); !ok {
-				return "Commit History sources require an Azure DevOps commits API URL (…/_apis/git/repositories/{repo}/commits) — diffs are always fetched for this source type."
+				return "Commit sources require an Azure DevOps commits API URL (…/_apis/git/repositories/{repo}/commits) — diffs are always fetched for this source type."
 			}
 		}
 		if srcType == models.SourceCodeRepo || srcType == models.SourceTestCodeRepo {

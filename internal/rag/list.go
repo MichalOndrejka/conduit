@@ -129,6 +129,32 @@ func (v *VectorStore) ScrollOrdered(ctx context.Context, collection string, filt
 	return resp.Result.Points, nil
 }
 
+// ScrollSorted is ScrollOrdered with the payload index order_by needs made
+// first (and made again, then retried once, if the collection was recreated
+// since). A missing collection is empty.
+func (v *VectorStore) ScrollSorted(ctx context.Context, collection string, filter *Filter, limit int, order OrderBy) ([]ScrolledPoint, error) {
+	schema := order.Schema
+	if schema == "" {
+		schema = "float"
+	}
+	if err := v.EnsureFieldIndex(ctx, collection, order.Key, schema); err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	points, err := v.ScrollOrdered(ctx, collection, filter, limit, order)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "index") {
+		// The collection was recreated (e.g. for a new embedding model)
+		// since the index was made: make it again and retry once.
+		fieldIndexes.Delete(collection + "\x00" + order.Key)
+		if ierr := v.EnsureFieldIndex(ctx, collection, order.Key, schema); ierr == nil {
+			points, err = v.ScrollOrdered(ctx, collection, filter, limit, order)
+		}
+	}
+	return points, err
+}
+
 // List returns one result per document (its first chunk) matching must,
 // sorted by order, ListPageSize per page. With order.Key empty the
 // documents come in storage order.
@@ -148,22 +174,7 @@ func (s *SearchService) List(
 
 	var points []ScrolledPoint
 	if order.Key != "" {
-		schema := order.Schema
-		if schema == "" {
-			schema = "float"
-		}
-		if err := s.store.EnsureFieldIndex(ctx, collection, order.Key, schema); err != nil && !errors.Is(err, ErrCollectionNotFound) {
-			return nil, false, err
-		}
-		points, err = s.store.ScrollOrdered(ctx, collection, filter, need, order)
-		if err != nil && strings.Contains(strings.ToLower(err.Error()), "index") {
-			// The collection was recreated (e.g. for a new embedding model)
-			// since the index was made: make it again and retry once.
-			fieldIndexes.Delete(collection + "\x00" + order.Key)
-			if ierr := s.store.EnsureFieldIndex(ctx, collection, order.Key, schema); ierr == nil {
-				points, err = s.store.ScrollOrdered(ctx, collection, filter, need, order)
-			}
-		}
+		points, err = s.store.ScrollSorted(ctx, collection, filter, need, order)
 		if err != nil {
 			return nil, false, err
 		}

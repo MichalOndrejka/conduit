@@ -29,6 +29,7 @@ import (
 type VectorStore struct {
 	cfg        *config.AppConfig
 	httpClient *http.Client
+	maxUpsert  int // maxUpsertBytes; lower in tests
 }
 
 // ErrCollectionNotFound wraps a 404 from Qdrant — the collection hasn't been
@@ -40,6 +41,7 @@ func NewVectorStore(cfg *config.AppConfig) *VectorStore {
 	return &VectorStore{
 		cfg:        cfg,
 		httpClient: &http.Client{Timeout: 30 * time.Second},
+		maxUpsert:  maxUpsertBytes,
 	}
 }
 
@@ -282,9 +284,84 @@ func (v *VectorStore) VectorSize(ctx context.Context, name string) (int, error) 
 
 // ── Points ──────────────────────────────────────────────────────────────────
 
+// maxUpsertBytes bounds the body of one upsert request. Qdrant rejects a
+// request over 32 MB by default (service.max_request_size_mb); a quarter of
+// that also keeps each request well within the client's timeout.
+const maxUpsertBytes = 8 << 20
+
+// Upsert writes points, in as many requests of up to maxUpsertBytes as it
+// takes.
 func (v *VectorStore) Upsert(ctx context.Context, collection string, points []Point) error {
-	body := map[string]any{"points": points}
-	return v.do(ctx, http.MethodPut, "/collections/"+collection+"/points?wait=true", body, nil)
+	return v.UpsertGroups(ctx, collection, points, nil, nil)
+}
+
+// UpsertGroups writes points in order, split into requests by size: each
+// holds as many points as fit in maxUpsertBytes, whatever their number. A
+// point larger than that on its own is sent alone.
+//
+// groupOf, parallel to points, says which group each point belongs to (nil:
+// every point is its own), a group's points being consecutive. A request
+// ends at a group boundary where it can, so only a group that doesn't fit in
+// one request is spread over several. written, when set, is called after a
+// request with the range points[from:to] of the groups it completed; its
+// error stops the write.
+func (v *VectorStore) UpsertGroups(
+	ctx context.Context, collection string, points []Point, groupOf []int, written func(from, to int) error,
+) error {
+	const envelope = len(`{"points":[]}`)
+	var (
+		pending  []json.RawMessage // encoded, not yet sent: points[sent:sent+len(pending)]
+		size     = envelope
+		sent     int // points sent
+		reported int // points passed to written
+		boundary int // end of the last complete group encoded
+	)
+	// flush sends the pending points before end.
+	flush := func(end int) error {
+		n := end - sent
+		if err := v.do(ctx, http.MethodPut, "/collections/"+collection+"/points?wait=true",
+			map[string]any{"points": pending[:n]}, nil); err != nil {
+			return err
+		}
+		for _, p := range pending[:n] {
+			size -= len(p) + 1
+		}
+		pending = slices.Clone(pending[n:]) // lets the sent ones be freed
+		sent = end
+		if boundary > reported {
+			from := reported
+			reported = boundary
+			if written != nil {
+				return written(from, boundary)
+			}
+		}
+		return nil
+	}
+	for i := range points {
+		data, err := json.Marshal(points[i])
+		if err != nil {
+			return err
+		}
+		if i > 0 && (groupOf == nil || groupOf[i] != groupOf[i-1]) {
+			boundary = i
+		}
+		for len(pending) > 0 && size+len(data)+1 > v.maxUpsert {
+			end := i
+			if boundary > sent {
+				end = boundary
+			}
+			if err := flush(end); err != nil {
+				return err
+			}
+		}
+		pending = append(pending, data)
+		size += len(data) + 1 // and its comma
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	boundary = len(points)
+	return flush(len(points))
 }
 
 // buildFilter combines the caller's must conditions with a must_not exclusion
@@ -391,6 +468,34 @@ func (v *VectorStore) Scroll(
 	ctx context.Context, collection string, filter *Filter, limit int, offset json.RawMessage, withVectors bool,
 ) ([]ScrolledPoint, json.RawMessage, error) {
 	return v.scroll(ctx, collection, filter, limit, offset, true, withVectors)
+}
+
+// Sample returns up to limit points of collection matching filter, picked at
+// random, with payloads and vectors: a fair sample of a large collection,
+// where Scroll's first page is whatever the IDs sort first. Needs Qdrant
+// 1.11 or later. A missing collection has no points.
+func (v *VectorStore) Sample(ctx context.Context, collection string, filter *Filter, limit int) ([]ScrolledPoint, error) {
+	body := map[string]any{
+		"query":        map[string]any{"sample": "random"},
+		"limit":        limit,
+		"with_payload": true,
+		"with_vector":  true,
+	}
+	if filter != nil {
+		body["filter"] = filter
+	}
+	var resp struct {
+		Result struct {
+			Points []ScrolledPoint `json:"points"`
+		} `json:"result"`
+	}
+	if err := v.do(ctx, http.MethodPost, "/collections/"+collection+"/points/query", body, &resp); err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.Result.Points, nil
 }
 
 // scroll is Scroll with Qdrant's with_payload selector (true, or an

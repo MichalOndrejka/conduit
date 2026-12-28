@@ -157,8 +157,9 @@ func readRepoZip(name string, patterns []string, progress ProgressCallback) ([]a
 			if err != nil {
 				return nil, fmt.Errorf("reading %s from repository zip: %w", p, err)
 			}
-			f.text = string(data)
-			f.skipped = isBinary(f.text)
+			var text bool
+			f.text, text = decodeText(data)
+			f.skipped = !text
 		}
 		files = append(files, f)
 		if progress != nil && len(files)%200 == 0 {

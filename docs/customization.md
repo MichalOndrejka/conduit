@@ -39,8 +39,8 @@ the index; re-sync your sources afterwards.
 Pull a model into Ollama before selecting it: `ollama pull <model>`.
 
 Ollama's own tuning is set where Ollama runs (environment variables, then
-restart Ollama): `OLLAMA_NUM_PARALLEL` (keep in step with
-`EMBEDDING_CONCURRENCY` / `PREPROCESSING_CONCURRENCY`, default 4 each),
+restart Ollama): `OLLAMA_NUM_PARALLEL` (keep in step with the picker
+beside **Sync All**, default 4, which is also each sync's calls at once),
 `OLLAMA_MAX_LOADED_MODELS=2` to keep both models resident during a sync, and
 `OLLAMA_KEEP_ALIVE=30m` to keep them warm between syncs.
 

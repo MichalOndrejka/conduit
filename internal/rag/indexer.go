@@ -157,27 +157,36 @@ func (d *DocumentIndexer) IndexBatch(
 
 	// ── Phase 2: write to Qdrant with rollback on partial failure ──────────
 	var writtenIDs []string
-	const batchSize = 100
-	for i := 0; i < len(points); i += batchSize {
-		end := min(i+batchSize, len(points))
-		batch := points[i:end]
-		if err := d.store.Upsert(ctx, collection, batch); err != nil {
-			if len(writtenIDs) > 0 {
-				log.Printf("warning: upsert failed after writing %d points — rolling back", len(writtenIDs))
-				if rbErr := d.store.DeleteByIDs(ctx, collection, writtenIDs); rbErr != nil {
-					log.Printf("error: rollback delete also failed — collection %s may have orphaned points: %v", collection, rbErr)
-				}
-			}
-			return err
-		}
-		for _, p := range batch {
+	err = d.store.UpsertGroups(ctx, collection, points, nil, func(from, to int) error {
+		for _, p := range points[from:to] {
 			writtenIDs = append(writtenIDs, p.ID)
 		}
+		return nil
+	})
+	if err != nil {
+		if len(writtenIDs) > 0 {
+			log.Printf("warning: upsert failed after writing %d points — rolling back", len(writtenIDs))
+			if rbErr := d.store.DeleteByIDs(ctx, collection, writtenIDs); rbErr != nil {
+				log.Printf("error: rollback delete also failed — collection %s may have orphaned points: %v", collection, rbErr)
+			}
+		}
+		return err
 	}
 	if opts.Chunks != nil {
 		*opts.Chunks = len(points)
 	}
 	return nil
+}
+
+// createIfMissing creates collection for vectors of size if it doesn't
+// exist. Unlike ensureCollection it never drops an existing one.
+func (d *DocumentIndexer) createIfMissing(ctx context.Context, collection string, size int) error {
+	d.collMu.Lock()
+	defer d.collMu.Unlock()
+	if d.store.CollectionExists(ctx, collection) {
+		return nil
+	}
+	return d.store.CreateCollection(ctx, collection, size)
 }
 
 // ensureCollection creates collection for vectors of size, or recreates it

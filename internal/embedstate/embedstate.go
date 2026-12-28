@@ -1,7 +1,7 @@
-// Package embedstate records which embedding model built the indexed vectors,
-// so a model change made outside the Settings page (an env var such as
+// Package embedstate records which embedding settings built the indexed
+// vectors, so a change made outside the Settings page (an env var such as
 // EMBEDDING_MODEL in docker-compose, or a hand-edited config.json) is caught
-// at startup instead of silently mixing vectors from two models in one
+// at startup instead of silently mixing vectors built two ways in one
 // collection.
 package embedstate
 
@@ -21,16 +21,33 @@ import (
 
 const fileName = "embedding-state.json"
 
-// State is the part of the embedding config that determines vector
-// compatibility. BaseURL is deliberately excluded: moving Ollama to another
-// host serves the same model and keeps existing vectors valid.
+// State is the part of the embedding config that determines what the
+// vectors are: the model, its dimensions, and the max input tokens, which
+// decide how text is chunked and truncated before it is embedded. BaseURL is
+// deliberately excluded: moving Ollama to another host serves the same model
+// and keeps existing vectors valid.
 type State struct {
 	Model      string `json:"model"`
 	Dimensions int    `json:"dimensions"`
+	// MaxInputTokens is 0 in a state recorded before it was tracked.
+	MaxInputTokens int `json:"max_input_tokens,omitempty"`
 }
 
 func stateOf(ec config.EmbeddingConfig) State {
-	return State{Model: ec.Model, Dimensions: ec.Dimensions}
+	return State{Model: ec.Model, Dimensions: ec.Dimensions, MaxInputTokens: ec.MaxInputTokens}
+}
+
+// Differs reports whether vectors built under s are out of date for ec, so
+// every embedding must be dropped. A state recorded before MaxInputTokens
+// was tracked is compared on model and dimensions only: the limit it was
+// built with is unknown, and the sync fingerprint re-embeds each source
+// anyway if it changed.
+func (s State) Differs(ec config.EmbeddingConfig) bool {
+	cur := stateOf(ec)
+	if s.MaxInputTokens == 0 {
+		cur.MaxInputTokens = 0
+	}
+	return s != cur
 }
 
 // Load returns the recorded state; ok is false if none was recorded yet.
@@ -68,7 +85,8 @@ func Save(dataDir string, ec config.EmbeddingConfig) error {
 func DropAll(ctx context.Context, vectors *rag.VectorStore, sources *store.SourceConfigStore, dimensions int) error {
 	existing, err := vectors.ListCollections(ctx)
 	if err != nil {
-		return err
+		// Nothing dropped, but the sources are still flagged.
+		return errors.Join(err, sources.ResetAllSyncStatus("needs-reindex"))
 	}
 	var errs []error
 	for _, name := range existing {
@@ -85,11 +103,13 @@ func DropAll(ctx context.Context, vectors *rag.VectorStore, sources *store.Sourc
 	return errors.Join(errs...)
 }
 
-// Reconcile compares the configured embedding model/dimensions with the ones
-// recorded in dataDir. On a change it drops all collections (including
-// experience memories, which were embedded with the old model) and flags
-// sources for reindex, then records the new state. On first run it only
-// records the state. changed reports whether a drop happened.
+// Reconcile compares the configured embedding model, dimensions and max
+// input tokens with the ones recorded in dataDir. On a change it drops all
+// collections (including experience memories, which were embedded the old
+// way) and flags sources for reindex, then records the new state. On first
+// run it only records the state; a state recorded before max input tokens
+// was tracked gets it added without a drop. changed reports whether a drop
+// happened.
 //
 // If the drop fails (e.g. Qdrant unreachable), the old state is kept so the
 // next start retries; sources are still flagged so the UI shows they need
@@ -102,7 +122,10 @@ func Reconcile(ctx context.Context, dataDir string, ec config.EmbeddingConfig, v
 	if !ok {
 		return false, prev, Save(dataDir, ec)
 	}
-	if prev == stateOf(ec) {
+	if !prev.Differs(ec) {
+		if prev != stateOf(ec) {
+			return false, prev, Save(dataDir, ec)
+		}
 		return false, prev, nil
 	}
 	if err := DropAll(ctx, vectors, sources, ec.Dimensions); err != nil {

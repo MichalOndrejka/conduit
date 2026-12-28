@@ -37,7 +37,7 @@ func fakeGitHubPR(t *testing.T) (*httptest.Server, fakeSources) {
 		}
 		_ = json.NewEncoder(w).Encode(files)
 	})
-	return srv, fakeSources{{ID: "gh", Name: "App", Config: map[string]string{
+	return srv, fakeSources{{ID: "gh", Name: "App", Type: models.SourcePullRequest, Config: map[string]string{
 		"Provider": "github", "GitHubUrl": srv.URL, "GitHubOwner": "acme", "GitHubRepo": "app"}}}
 }
 
@@ -74,7 +74,7 @@ func TestPullRequest_DiffOneFile(t *testing.T) {
 }
 
 func TestPullRequest_RequestErrors(t *testing.T) {
-	srcs := fakeSources{{ID: "gh", Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}}}
+	srcs := fakeSources{{ID: "gh", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}}}
 	for name, req := range map[string]map[string]any{
 		"unknown mode":    {"mode": "approve", "url": "https://github.com/acme/app/pull/1"},
 		"missing url":     {"mode": "get"},
@@ -84,10 +84,13 @@ func TestPullRequest_RequestErrors(t *testing.T) {
 		"list bad status": {"mode": "list", "source_id": "gh", "status": "open"},
 		"not a pr url":    {"mode": "get", "url": "https://github.com/acme/app/issues/1"},
 		"non-repo source": {"mode": "list", "source_id": "wi"},
+		"disabled source": {"mode": "list", "source_id": "off"},
+		"other repo":      {"mode": "get", "url": "https://github.com/acme/lib/pull/1"},
 		"request not obj": nil,
 	} {
 		all := append(fakeSources{}, srcs...)
 		all = append(all, models.SourceDefinition{ID: "wi", Config: map[string]string{"AdoOrg": "https://dev.azure.com/acme", "AdoProject": "P"}})
+		all = append(all, models.SourceDefinition{ID: "off", Type: models.SourcePullRequest, Disabled: true, Config: srcs[0].Config})
 		args := map[string]any{"request": req}
 		if req == nil {
 			args = map[string]any{}

@@ -10,21 +10,21 @@ import (
 
 func TestMatchGitHubRun(t *testing.T) {
 	cases := []struct {
-		name     string
-		server   string
-		url      string
-		wantRank int
+		name   string
+		server string
+		url    string
+		wantOK bool
 	}{
-		{"same repository", "", "https://github.com/acme/app/actions/runs/7/job/1", 3},
-		{"same owner", "", "https://github.com/acme/lib/actions/runs/7", 2},
-		{"same server", "", "https://github.com/other/lib/actions/runs/7", 1},
-		{"other server", "", "https://git.corp/acme/app/actions/runs/7", 0},
-		{"invalid server", "ftp://x", "https://github.com/acme/app/actions/runs/7", 0},
-		{"server under a path", "https://git.corp/gh", "https://git.corp/gh/acme/app/actions/runs/7", 3},
-		{"outside the server's path", "https://git.corp/gh", "https://git.corp/acme/app/actions/runs/7", 0},
-		{"not a run", "", "https://github.com/acme/app/actions/workflows/ci.yml", 0},
-		{"non-numeric id", "", "https://github.com/acme/app/actions/runs/x", 0},
-		{"zero id", "", "https://github.com/acme/app/actions/runs/0", 0},
+		{"same repository", "", "https://github.com/acme/app/actions/runs/7/job/1", true},
+		{"same owner", "", "https://github.com/acme/lib/actions/runs/7", false},
+		{"same server", "", "https://github.com/other/lib/actions/runs/7", false},
+		{"other server", "", "https://git.corp/acme/app/actions/runs/7", false},
+		{"invalid server", "ftp://x", "https://github.com/acme/app/actions/runs/7", false},
+		{"server under a path", "https://git.corp/gh", "https://git.corp/gh/acme/app/actions/runs/7", true},
+		{"outside the server's path", "https://git.corp/gh", "https://git.corp/acme/app/actions/runs/7", false},
+		{"not a run", "", "https://github.com/acme/app/actions/workflows/ci.yml", false},
+		{"non-numeric id", "", "https://github.com/acme/app/actions/runs/x", false},
+		{"zero id", "", "https://github.com/acme/app/actions/runs/0", false},
 	}
 	for _, c := range cases {
 		src := &models.SourceDefinition{Config: map[string]string{"Provider": "github", "GitHubUrl": c.server, "GitHubOwner": "acme", "GitHubRepo": "app"}}
@@ -32,28 +32,28 @@ func TestMatchGitHubRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, rank, ok := matchGitHubRun(src, u)
-		if ok != (c.wantRank > 0) || rank != c.wantRank || (ok && ref.id != 7) {
-			t.Errorf("%s: ok=%v rank=%d ref=%+v, want rank %d", c.name, ok, rank, ref, c.wantRank)
+		id, ok := matchGitHubRun(src, u)
+		if ok != c.wantOK || (ok && id != 7) {
+			t.Errorf("%s: ok=%v id=%d, want ok=%v", c.name, ok, id, c.wantOK)
 		}
 	}
 }
 
 func TestMatchAdoRun(t *testing.T) {
 	cases := []struct {
-		name     string
-		org      string
-		url      string
-		wantRank int
+		name   string
+		org    string
+		url    string
+		wantOK bool
 	}{
-		{"same project", "https://ado.example/org", "https://ado.example/org/proj/_build/results?buildId=5", 2},
-		{"same organization", "https://ado.example/org", "https://ado.example/org/Other%20One/_build/results?buildId=5", 1},
-		{"organization path differs", "https://ado.example/org", "https://ado.example/elsewhere/proj/_build/results?buildId=5", 0},
-		{"other host", "https://ado.example/org", "https://other.example/org/proj/_build/results?buildId=5", 0},
-		{"no organization path", "https://tfs.corp", "https://tfs.corp/proj/_build/results?buildId=5", 2},
-		{"not a build page", "https://ado.example/org", "https://ado.example/org/proj/_git/repo?buildId=5", 0},
-		{"too short", "https://ado.example/org", "https://ado.example/org/proj?buildId=5", 0},
-		{"no build id", "https://ado.example/org", "https://ado.example/org/proj/_build/results?buildId=abc", 0},
+		{"same project", "https://ado.example/org", "https://ado.example/org/proj/_build/results?buildId=5", true},
+		{"same organization", "https://ado.example/org", "https://ado.example/org/Other%20One/_build/results?buildId=5", false},
+		{"organization path differs", "https://ado.example/org", "https://ado.example/elsewhere/proj/_build/results?buildId=5", false},
+		{"other host", "https://ado.example/org", "https://other.example/org/proj/_build/results?buildId=5", false},
+		{"no organization path", "https://tfs.corp", "https://tfs.corp/proj/_build/results?buildId=5", true},
+		{"not a build page", "https://ado.example/org", "https://ado.example/org/proj/_git/repo?buildId=5", false},
+		{"too short", "https://ado.example/org", "https://ado.example/org/proj?buildId=5", false},
+		{"no build id", "https://ado.example/org", "https://ado.example/org/proj/_build/results?buildId=abc", false},
 	}
 	for _, c := range cases {
 		src := &models.SourceDefinition{Config: map[string]string{"Provider": "api", "AdoOrg": c.org, "AdoProject": "proj"}}
@@ -61,15 +61,12 @@ func TestMatchAdoRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, rank, ok := matchAdoRun(src, u)
-		if ok != (c.wantRank > 0) || rank != c.wantRank || (ok && ref.id != 5) {
-			t.Errorf("%s: ok=%v rank=%d ref=%+v, want rank %d", c.name, ok, rank, ref, c.wantRank)
-		}
-		if c.name == "same organization" && ref.project != "Other One" {
-			t.Errorf("project not unescaped: %q", ref.project)
+		id, ok := matchAdoRun(src, u)
+		if ok != c.wantOK || (ok && id != 5) {
+			t.Errorf("%s: ok=%v id=%d, want ok=%v", c.name, ok, id, c.wantOK)
 		}
 	}
-	if _, _, ok := matchAdoRun(&models.SourceDefinition{Config: map[string]string{}}, &url.URL{Host: "x"}); ok {
+	if _, ok := matchAdoRun(&models.SourceDefinition{Config: map[string]string{}}, &url.URL{Host: "x"}); ok {
 		t.Error("a source without an organization matched")
 	}
 }

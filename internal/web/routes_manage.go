@@ -18,7 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/MichalOndrejka/conduit/internal/memory"
+	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/models"
 	"github.com/MichalOndrejka/conduit/internal/rag"
 	"github.com/MichalOndrejka/conduit/internal/secrets"
@@ -398,6 +398,33 @@ func (s *Server) handleSyncSelected(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/sources", http.StatusSeeOther)
 }
 
+// parallelOptions are the choices of the Sources page's sync-at-once
+// picker.
+func parallelOptions() []int {
+	var out []int
+	for n := config.MinSyncParallel; n <= config.MaxSyncParallel; n++ {
+		out = append(out, n)
+	}
+	return out
+}
+
+// handleSyncParallel sets how many sources sync at once, from the picker
+// beside Sync All. It applies to the syncs already queued too.
+func (s *Server) handleSyncParallel(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.FormValue("parallel"))
+	if err != nil || n < config.MinSyncParallel || n > config.MaxSyncParallel {
+		http.Error(w, fmt.Sprintf("parallel must be %d to %d", config.MinSyncParallel, config.MaxSyncParallel), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Sync.Parallel = n
+	if err := config.Save(s.cfg); err != nil {
+		httpError(w, err)
+		return
+	}
+	s.sync.SetParallel(n)
+	writeJSON(w, map[string]any{"ok": true, "parallel": n})
+}
+
 func (s *Server) handleSyncPause(w http.ResponseWriter, r *http.Request) {
 	s.sync.Control().Pause(r.PathValue("id"))
 	writeJSON(w, map[string]bool{"ok": true})
@@ -567,7 +594,7 @@ func (s *Server) handleCredentialDelete(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, "/credentials", http.StatusSeeOther)
 }
 
-// ── Vector map (PCA) ────────────────────────────────────────────────────────
+// ── Vector map ────────────────────────────────────────────────────────
 
 func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
@@ -585,91 +612,6 @@ func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {
 		data["EmptyText"] = "No experience entries with vectors yet."
 	}
 	s.render(w, s.mapTmpl, "base", data)
-}
-
-// handleMapData ports /api/map-data: samples vectors per completed source (or,
-// with ?kind=experience, the experience collection instead), and projects
-// them to 2D with PCA (UMAP intentionally dropped — no Go impl).
-func (s *Server) handleMapData(w http.ResponseWriter, r *http.Request) {
-	type mapPoint struct {
-		X      float64 `json:"x"`
-		Y      float64 `json:"y"`
-		Source string  `json:"source"`
-		Title  string  `json:"title"`
-	}
-
-	if qdrant := s.health.Qdrant(); qdrant.Status != "ready" {
-		msg := "unreachable"
-		if qdrant.Message != "" {
-			msg = qdrant.Message
-		}
-		writeJSON(w, map[string]any{"points": []mapPoint{}, "qdrant_error": msg})
-		return
-	}
-
-	var vectors [][]float32
-	var meta []mapPoint
-
-	if r.URL.Query().Get("kind") == "experience" {
-		const maxSamples = 500
-		points, _, err := s.vectors.Scroll(r.Context(), memory.Collection, nil, maxSamples, nil, true)
-		if err != nil {
-			httpError(w, err)
-			return
-		}
-		for _, p := range points {
-			vec := decodeVector(p.Vector)
-			if vec == nil {
-				continue
-			}
-			situation, _ := p.Payload[models.PayloadText].(string)
-			vectors = append(vectors, vec)
-			meta = append(meta, mapPoint{Source: "Experience", Title: firstLine(situation, 80)})
-		}
-	} else {
-		srcs, err := s.sources.ListAll()
-		if err != nil {
-			httpError(w, err)
-			return
-		}
-
-		const samplesPerSource = 200
-		for i := range srcs {
-			src := &srcs[i]
-			if src.SyncStatus != "completed" || models.IsLiveType(src.Type) {
-				continue
-			}
-			collection := sources.CollectionFor(src)
-			filter := &rag.Filter{Must: []rag.FieldCondition{{
-				Key: models.TagKey("source_id"), Match: rag.Match{Value: src.ID},
-			}}}
-			points, _, err := s.vectors.Scroll(r.Context(), collection, filter, samplesPerSource, nil, true)
-			if err != nil {
-				continue
-			}
-			for _, p := range points {
-				vec := decodeVector(p.Vector)
-				if vec == nil {
-					continue
-				}
-				title, _ := p.Payload[models.PropKey("title")].(string)
-				if title == "" {
-					if text, ok := p.Payload[models.PayloadText].(string); ok {
-						title = firstLine(text, 80)
-					}
-				}
-				vectors = append(vectors, vec)
-				meta = append(meta, mapPoint{Source: src.Name, Title: title})
-			}
-		}
-	}
-
-	coords := rag.PCA2D(vectors)
-	for i := range meta {
-		meta[i].X = coords[i][0]
-		meta[i].Y = coords[i][1]
-	}
-	writeJSON(w, map[string]any{"points": meta, "method": "pca"})
 }
 
 func firstLine(text string, maxLen int) string {

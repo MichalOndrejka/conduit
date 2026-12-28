@@ -71,7 +71,7 @@ func testIndexer(t *testing.T, embedHandler http.HandlerFunc, concurrency int) (
 	cfg.Qdrant.URL = qdSrv.URL
 	cfg.Embedding.BaseURL = embedSrv.URL
 	cfg.Embedding.MaxInputTokens = 8192
-	cfg.Embedding.Concurrency = concurrency
+	cfg.Sync.Parallel = concurrency
 	cfg.Chunking.MaxChunkSize = 2000
 	cfg.Chunking.Overlap = 200
 
@@ -385,7 +385,7 @@ func TestIndexBatchRollsBackOnUpsertFailure(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	upsertCalls := 0
+	upsertCalls, firstBatch := 0, 0
 	var rollbackIDs []string
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -397,9 +397,16 @@ func TestIndexBatchRollsBackOnUpsertFailure(t *testing.T) {
 		case r.Method == http.MethodPut && r.URL.Query().Get("wait") == "":
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": true})
 		case r.Method == http.MethodPut:
+			var body struct {
+				Points []Point `json:"points"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
 			mu.Lock()
 			upsertCalls++
 			n := upsertCalls
+			if n == 1 {
+				firstBatch = len(body.Points)
+			}
 			mu.Unlock()
 			if n == 2 {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -436,7 +443,8 @@ func TestIndexBatchRollsBackOnUpsertFailure(t *testing.T) {
 	embedding := NewEmbeddingService(cfg)
 	indexer := NewDocumentIndexer(vectors, embedding, NewTextChunker(cfg))
 
-	// 150 docs of one chunk each → two upsert batches of 100 given batchSize=100.
+	// 150 docs of one chunk each, sent in more than one upsert request.
+	vectors.maxUpsert = 20 << 10
 	docs := make([]models.SourceDocument, 150)
 	for i := range docs {
 		docs[i] = models.SourceDocument{ID: fmt.Sprintf("doc-%d", i), Text: "hello world"}
@@ -452,8 +460,8 @@ func TestIndexBatchRollsBackOnUpsertFailure(t *testing.T) {
 	if upsertCalls != 2 {
 		t.Errorf("upsertCalls = %d, want 2", upsertCalls)
 	}
-	if len(rollbackIDs) != 100 {
-		t.Errorf("rollback deleted %d ids, want 100 (the first successful batch)", len(rollbackIDs))
+	if len(rollbackIDs) != firstBatch || firstBatch == 0 {
+		t.Errorf("rollback deleted %d ids, want the %d of the first request", len(rollbackIDs), firstBatch)
 	}
 }
 

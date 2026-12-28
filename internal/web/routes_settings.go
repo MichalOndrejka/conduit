@@ -26,20 +26,22 @@ import (
 	"github.com/MichalOndrejka/conduit/internal/embedstate"
 	"github.com/MichalOndrejka/conduit/internal/models"
 	"github.com/MichalOndrejka/conduit/internal/rag"
+	"github.com/MichalOndrejka/conduit/internal/sourcemgmt"
 	"github.com/MichalOndrejka/conduit/internal/usermsg"
 )
 
 // preprocSourceTypes drives the per-source-type toggles in the preprocessing
-// form. Live types (Pipeline Runs, Pull Requests) are left out: they are read
+// form. Live types (Pipeline Run, Pull Request) are left out: they are read
 // by their tools on every call, never embedded, so nothing is preprocessed.
-var preprocSourceTypes = []struct{ Key, Label string }{
-	{"backlog", "Backlog"},
-	{"requirements", "Requirements"},
-	{"commit-history", "Commit History"},
-	{"code", "Source Code"},
-	{"test-code", "Test Code"},
-	{"documentation", "Documentation"},
-}
+var preprocSourceTypes = func() []struct{ Key, Label string } {
+	var out []struct{ Key, Label string }
+	for _, t := range sourcemgmt.Types {
+		if !models.IsLiveType(t.Value) {
+			out = append(out, struct{ Key, Label string }{t.Value, t.Label})
+		}
+	}
+	return out
+}()
 
 // ── Page ────────────────────────────────────────────────────────────────────
 
@@ -85,12 +87,18 @@ func (s *Server) handleSettingsEmbedding(w http.ResponseWriter, r *http.Request)
 	}
 	old := s.cfg.Embedding
 	ec := embeddingFromForm(r)
-	ec.Concurrency = old.Concurrency // no form field — env-var only, preserve it
 
-	// A change to anything that affects vector shape or the model itself means
-	// existing vectors are stale — drop the collections and flag for reindex.
-	changed := old.Model != ec.Model ||
-		old.Dimensions != ec.Dimensions || old.BaseURL != ec.BaseURL
+	// A change to anything that decides what the vectors are (the model, its
+	// dimensions, the max input tokens that chunk and truncate the text, or
+	// the server they come from) means existing vectors are stale: drop every
+	// collection, experience memories included, and flag sources for
+	// reindex. The recorded state also counts, so saving again retries a
+	// drop that failed before.
+	dataDir := config.DataDir(s.cfg)
+	recorded, recordedOK, _ := embedstate.Load(dataDir)
+	changed := old.Model != ec.Model || old.Dimensions != ec.Dimensions ||
+		old.MaxInputTokens != ec.MaxInputTokens || old.BaseURL != ec.BaseURL ||
+		(recordedOK && recorded.Differs(ec))
 
 	s.cfg.Embedding = ec
 	if err := config.Save(s.cfg); err != nil {
@@ -100,12 +108,17 @@ func (s *Server) handleSettingsEmbedding(w http.ResponseWriter, r *http.Request)
 
 	notice := "embedding_saved"
 	if changed {
-		_ = embedstate.DropAll(r.Context(), s.vectors, s.sources, ec.Dimensions)
-		// Record the new model so the startup check doesn't drop again.
-		if err := embedstate.Save(config.DataDir(s.cfg), ec); err != nil {
-			log.Printf("warning: recording embedding state: %v", err)
+		if err := embedstate.DropAll(r.Context(), s.vectors, s.sources, ec.Dimensions); err != nil {
+			// The old state stays recorded, so the next save or start retries.
+			log.Printf("warning: dropping embeddings after an embedding settings change: %v", err)
+			notice = "embedding_saved_drop_failed"
+		} else {
+			// Record the new state so the startup check doesn't drop again.
+			if err := embedstate.Save(dataDir, ec); err != nil {
+				log.Printf("warning: recording embedding state: %v", err)
+			}
+			notice = "embedding_saved_dropped"
 		}
-		notice = "embedding_saved_dropped"
 	}
 	http.Redirect(w, r, "/settings?notice="+notice, http.StatusSeeOther)
 }
@@ -136,7 +149,6 @@ func (s *Server) handleSettingsQdrant(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSettingsPreprocessing(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	pc := preprocessingFromForm(r)
-	pc.Concurrency = s.cfg.Preprocessing.Concurrency // no form field — env-var only, preserve it
 	s.cfg.Preprocessing = pc
 	if err := config.Save(s.cfg); err != nil {
 		httpError(w, err)

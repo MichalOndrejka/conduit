@@ -24,7 +24,7 @@ type Source interface {
 // the fetch mechanism; the source *type* only selects the target collection.
 func New(src *models.SourceDefinition, store secrets.Reader) (Source, error) {
 	if src.Type == models.RetiredSourceTestCase {
-		return nil, fmt.Errorf("the Test Cases source type was merged into Requirements; recreate this source as a Requirements source")
+		return nil, fmt.Errorf("the Test Cases source type was merged into Requirement; recreate this source as a Requirement source")
 	}
 	switch src.GetConfig("Provider") {
 	case "", "api", "custom":

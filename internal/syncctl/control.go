@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/MichalOndrejka/conduit/internal/models"
 )
@@ -161,6 +162,9 @@ type ProgressStore struct {
 	mu       sync.RWMutex
 	progress map[string]models.SyncProgress
 	onChange func(sourceID string)
+	// activeSince is when the store last went from empty to holding a
+	// source (queued or syncing); zero while it is empty.
+	activeSince time.Time
 }
 
 func NewProgressStore() *ProgressStore {
@@ -186,9 +190,22 @@ func (p *ProgressStore) changed(sourceID string) {
 
 func (p *ProgressStore) Set(sourceID string, prog models.SyncProgress) {
 	p.mu.Lock()
+	if len(p.progress) == 0 {
+		p.activeSince = time.Now()
+	}
 	p.progress[sourceID] = prog
 	p.mu.Unlock()
 	p.changed(sourceID)
+}
+
+// ActiveSince reports when the sources now queued or syncing began: the
+// moment the store last went from empty to non-empty, however many syncs
+// have started and finished since. ok is false while nothing is queued or
+// syncing.
+func (p *ProgressStore) ActiveSince() (since time.Time, ok bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.activeSince, len(p.progress) > 0
 }
 
 func (p *ProgressStore) Get(sourceID string) (models.SyncProgress, bool) {
@@ -201,6 +218,9 @@ func (p *ProgressStore) Get(sourceID string) (models.SyncProgress, bool) {
 func (p *ProgressStore) Clear(sourceID string) {
 	p.mu.Lock()
 	delete(p.progress, sourceID)
+	if len(p.progress) == 0 {
+		p.activeSince = time.Time{}
+	}
 	p.mu.Unlock()
 	p.changed(sourceID)
 }

@@ -734,3 +734,196 @@ func TestSyncKeepsEditMadeMeanwhile(t *testing.T) {
 		t.Errorf("after the sync: name %q, status %q; want the edit kept and needs-reindex", got.Name, got.SyncStatus)
 	}
 }
+
+// blockingAPI is a fake source API whose fetches hang until release is
+// closed (or the request is aborted), counting how many hang at once.
+type blockingAPI struct {
+	release           chan struct{}
+	mu                sync.Mutex
+	inFlight, maxSeen int
+}
+
+func newBlockingAPI(t *testing.T) (*blockingAPI, *httptest.Server) {
+	t.Helper()
+	b := &blockingAPI{release: make(chan struct{})}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		b.inFlight++
+		b.maxSeen = max(b.maxSeen, b.inFlight)
+		b.mu.Unlock()
+		defer func() {
+			b.mu.Lock()
+			b.inFlight--
+			b.mu.Unlock()
+		}()
+		select {
+		case <-b.release:
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"value": []map[string]any{{"id": 1, "title": "x"}}})
+	}))
+	t.Cleanup(srv.Close)
+	return b, srv
+}
+
+func (b *blockingAPI) waitInFlight(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		b.mu.Lock()
+		got := b.inFlight
+		b.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d fetches in flight, want %d", got, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// addSources saves n more copies of src, returning their IDs.
+func addSources(t *testing.T, st *store.SourceConfigStore, src *models.SourceDefinition, n int) []string {
+	t.Helper()
+	var ids []string
+	for i := range n {
+		c := *src
+		c.ID = src.ID + "-" + string(rune('a'+i))
+		if err := st.Save(c); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+// A sync already running (a single source's Sync, the sync after saving a
+// source) takes one of the service's slots: a batch started meanwhile runs
+// at most config.DefaultSyncParallel in total, the rest queued.
+func TestSyncCapIsSharedAcrossBatches(t *testing.T) {
+	api, apiSrv := newBlockingAPI(t)
+	svc, st, _, src := setupPipeline(t, apiSrv.URL)
+	ids := addSources(t, st, src, config.DefaultSyncParallel+1)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); svc.Sync(context.Background(), src.ID) }()
+	api.waitInFlight(t, 1)
+	go func() { defer wg.Done(); svc.SyncSelected(context.Background(), ids) }()
+	api.waitInFlight(t, config.DefaultSyncParallel)
+	time.Sleep(50 * time.Millisecond) // a fetch over the cap would show up now
+
+	queued := 0
+	for _, id := range ids {
+		if p, ok := svc.Progress().Get(id); ok && p.Phase == PhaseQueued {
+			queued++
+		}
+	}
+	if want := len(ids) + 1 - config.DefaultSyncParallel; queued != want {
+		t.Errorf("%d sources queued, want %d", queued, want)
+	}
+	close(api.release)
+	wg.Wait()
+
+	if api.maxSeen != config.DefaultSyncParallel {
+		t.Errorf("at most %d syncs ran at once, want %d", api.maxSeen, config.DefaultSyncParallel)
+	}
+	for _, id := range append(ids, src.ID) {
+		if saved, _ := st.Get(id); saved.SyncStatus != "completed" {
+			t.Errorf("source %s status = %q, want completed", id, saved.SyncStatus)
+		}
+	}
+}
+
+// A sync waiting for a slot when the service shuts down never starts and
+// drops its queued mark.
+func TestShutdownDropsQueuedSyncs(t *testing.T) {
+	api, apiSrv := newBlockingAPI(t)
+	svc, st, _, src := setupPipeline(t, apiSrv.URL)
+	ids := addSources(t, st, src, config.DefaultSyncParallel+1)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); svc.SyncSelected(context.Background(), ids) }()
+	api.waitInFlight(t, config.DefaultSyncParallel)
+	go func() { defer wg.Done(); svc.Sync(context.Background(), src.ID) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if p, ok := svc.Progress().Get(src.ID); ok && p.Phase == PhaseQueued {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the extra sync never showed as queued")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := svc.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	for _, id := range append(ids, src.ID) {
+		if p, ok := svc.Progress().Get(id); ok {
+			t.Errorf("source %s still shows progress %q", id, p.Phase)
+		}
+		if saved, _ := st.Get(id); saved.SyncStatus == "syncing" || saved.SyncStatus == "completed" {
+			t.Errorf("source %s status = %q after shutdown", id, saved.SyncStatus)
+		}
+	}
+}
+
+// Raising the limit while a batch waits starts its queued syncs at once.
+func TestSetParallelStartsQueuedSyncs(t *testing.T) {
+	api, apiSrv := newBlockingAPI(t)
+	svc, st, _, src := setupPipeline(t, apiSrv.URL)
+	svc.SetParallel(2)
+	ids := addSources(t, st, src, 4)
+
+	done := make(chan struct{})
+	go func() { svc.SyncSelected(context.Background(), ids); close(done) }()
+	api.waitInFlight(t, 2)
+	svc.SetParallel(3)
+	api.waitInFlight(t, 3)
+	if svc.Parallel() != 3 {
+		t.Errorf("Parallel = %d, want 3", svc.Parallel())
+	}
+	close(api.release)
+	<-done
+	if api.maxSeen != 3 {
+		t.Errorf("at most %d ran at once, want 3", api.maxSeen)
+	}
+
+	svc.SetParallel(99)
+	if svc.Parallel() != config.MaxSyncParallel {
+		t.Errorf("Parallel after 99 = %d, want %d", svc.Parallel(), config.MaxSyncParallel)
+	}
+}
+
+// Sync All leaves a source that is already syncing to its running sync:
+// it is fetched once, not twice, and takes one slot.
+func TestSyncSelectedSkipsASourceAlreadySyncing(t *testing.T) {
+	api, apiSrv := newBlockingAPI(t)
+	svc, st, _, src := setupPipeline(t, apiSrv.URL)
+	ids := addSources(t, st, src, 1)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); svc.Sync(context.Background(), src.ID) }()
+	api.waitInFlight(t, 1)
+	go func() { defer wg.Done(); svc.SyncSelected(context.Background(), append([]string{src.ID}, ids...)) }()
+	api.waitInFlight(t, 2)
+	time.Sleep(50 * time.Millisecond) // a second fetch of src would show up now
+	close(api.release)
+	wg.Wait()
+
+	if api.maxSeen != 2 {
+		t.Errorf("%d fetches ran at once, want 2 (src once, the other once)", api.maxSeen)
+	}
+	for _, id := range append(ids, src.ID) {
+		if saved, _ := st.Get(id); saved.SyncStatus != "completed" {
+			t.Errorf("source %s status = %q, want completed", id, saved.SyncStatus)
+		}
+	}
+}

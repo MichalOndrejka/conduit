@@ -622,7 +622,7 @@ func (c *adoPRClient) readFileText(ctx context.Context, objectID, path, commit s
 	if objectID != "" {
 		q := url.Values{"$format": {"text"}}
 		data, err := c.api.getRaw(ctx, c.client, c.repoAPI()+"/blobs/"+url.PathEscape(objectID)+c.query(q))
-		return string(data), err
+		return textOf(data), err
 	}
 	q := url.Values{
 		"path": {path}, "includeContent": {"true"},

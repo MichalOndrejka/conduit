@@ -923,7 +923,7 @@ func TestHandleMapDataReturnsPointsForCompletedSources(t *testing.T) {
 	mustSave(t, h, models.SourceDefinition{ID: "s1", Name: "Synced", Type: "backlog", SyncStatus: "completed"})
 
 	h.qd.mu.Lock()
-	h.qd.scroll[models.CollectionBacklog] = []map[string]any{
+	h.qd.query[models.CollectionBacklog] = []map[string]any{
 		{"id": "p1", "vector": []float32{0.1, 0.2, 0.3}, "payload": map[string]any{"text": "hello world"}},
 		{"id": "p2", "vector": []float32{0.4, 0.1, 0.9}, "payload": map[string]any{"text": "second point"}},
 	}

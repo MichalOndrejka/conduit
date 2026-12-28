@@ -17,8 +17,8 @@
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
 
   <!-- Embedding -->
-  <form method="post" action="/settings/embedding" id="form-embedding" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-    <h2 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Embedding (Ollama) {{template "tip" "Changing the model, dimensions, or endpoint drops all collections and marks sources for re-index."}}</h2>
+  <form method="post" action="/settings/embedding" id="form-embedding" onsubmit="return confirmEmbeddingDrop()" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+    <h2 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Embedding (Ollama) {{template "tip" "Changing the base URL, model, dimensions or max input tokens drops the embeddings of every source and every experience memory. Sources are marked for re-index; experience memories are lost."}}</h2>
     <div class="space-y-4">
       <div>
         <label class="block text-xs font-medium text-slate-400 mb-1">Base URL</label>
@@ -285,6 +285,23 @@ function verifyService(service) {
     });
 }
 
+// Saving a change to any of these drops every embedding: ask first.
+var EMBEDDING_DROP_FIELDS = ['base_url', 'model', 'dimensions', 'max_input_tokens'];
+var embeddingSaved = {};
+EMBEDDING_DROP_FIELDS.forEach(function (field) {
+  var el = document.querySelector('#form-embedding [name="' + field + '"]');
+  if (el) embeddingSaved[field] = el.value;
+});
+function confirmEmbeddingDrop() {
+  var changed = EMBEDDING_DROP_FIELDS.some(function (field) {
+    var el = document.querySelector('#form-embedding [name="' + field + '"]');
+    return el && el.value !== embeddingSaved[field];
+  });
+  if (!changed) return true;
+  return confirm('Changing the base URL, model, dimensions or max input tokens drops the embeddings of every source ' +
+    'and permanently deletes every experience memory. Sources must be re-synced. Save anyway?');
+}
+
 // Live-check the embedding model/dimensions warning as the user edits them.
 ['model', 'dimensions'].forEach(function (field) {
   var el = document.querySelector('#form-embedding [name="' + field + '"]');
@@ -296,7 +313,8 @@ checkEmbeddingDims();
 (function () {
   var NOTICES = {
     embedding_saved: ['ok', 'Embedding settings saved.'],
-    embedding_saved_dropped: ['warn', 'Embedding settings saved. Model changed — all collections dropped and sources marked for re-index.'],
+    embedding_saved_dropped: ['warn', 'Embedding settings saved. The embeddings of every source and every experience memory were dropped; sources are marked for re-index.'],
+    embedding_saved_drop_failed: ['error', 'Embedding settings saved, but dropping the old embeddings failed — check that Qdrant is reachable. Sources are marked for re-index; save again or restart Conduit to retry.'],
     embedding_invalid: ['error', 'Dimensions and max input tokens must be positive numbers — settings not saved.'],
     qdrant_saved: ['ok', 'Vector store settings saved.'],
     qdrant_invalid: ['error', 'URL is required and must be a valid http:// or https:// address — settings not saved.'],

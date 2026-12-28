@@ -1,8 +1,8 @@
 // Pull requests, read live from Azure DevOps or GitHub for review.
-// Pull-request sources also index them (pullrequest_sync.go) so search can
-// find them; diffs always come from the live reads here. A pull request is addressed by its web URL, which is
-// matched to a configured source of the same server/organization so that
-// source's credentials are used; listing takes a source directly.
+// Only the repositories of enabled pull-request sources can be read: a pull
+// request is addressed by its web URL, which must be of such a source's
+// repository; listing takes the source directly. No other source's
+// credentials are ever used.
 //
 // Diffs are merge-base → head (or between two iterations), one file at a
 // time, so a large pull request is paged rather than truncated. Where a
@@ -184,8 +184,8 @@ type PullRequestProvider interface {
 	WebURL(id int) string
 }
 
-// ResolvedPR is a pull request URL matched to the source whose credentials
-// read it.
+// ResolvedPR is a pull request URL matched to the pull-request source of its
+// repository.
 type ResolvedPR struct {
 	Provider PullRequestProvider
 	ID       int
@@ -193,66 +193,46 @@ type ResolvedPR struct {
 }
 
 // ResolvePullRequestURL parses an Azure DevOps or GitHub pull request URL and
-// picks the configured source whose credentials read it: the same
-// repository if there is one, else the same project/owner, else the same
-// organization/server. Between equally close sources, an enabled one wins
-// over a disabled one.
+// finds the enabled pull-request source of its repository. Without one the
+// pull request can't be read, whatever other sources could reach it.
 func ResolvePullRequestURL(rawURL string, all []models.SourceDefinition, store secrets.Reader) (*ResolvedPR, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("pull request URL must be an http(s) URL (got %q)", rawURL)
 	}
-
-	type candidate struct {
-		src   *models.SourceDefinition
-		rank  int
-		build func() (PullRequestProvider, error)
-		id    int
-	}
-	var best *candidate
 	for i := range all {
 		src := &all[i]
-		var c *candidate
-		switch src.GetConfig("Provider") {
-		case "github":
-			if ref, rank, ok := matchGitHubPR(src, u); ok {
-				c = &candidate{src: src, rank: rank, id: ref.id, build: func() (PullRequestProvider, error) {
-					return newGitHubPRClient(src, store, ref.owner, ref.repo)
-				}}
-			}
-		case "", "api", "custom":
-			if ref, rank, ok := matchAdoPR(src, u); ok {
-				c = &candidate{src: src, rank: rank, id: ref.id, build: func() (PullRequestProvider, error) {
-					return newAdoPRClient(src, store, ref.org, ref.project, ref.repo), nil
-				}}
-			}
-		}
-		if c == nil {
+		if src.Type != models.SourcePullRequest || src.Disabled {
 			continue
 		}
-		c.rank *= 2
-		if !src.Disabled {
-			c.rank++
+		var id int
+		var ok bool
+		switch src.GetConfig("Provider") {
+		case "github":
+			id, ok = matchGitHubPR(src, u)
+		case "", "api", "custom":
+			id, ok = matchAdoPR(src, u)
 		}
-		if best == nil || c.rank > best.rank {
-			best = c
+		if !ok {
+			continue
 		}
+		p, err := PullRequestProviderFor(src, store)
+		if err != nil {
+			return nil, err
+		}
+		return &ResolvedPR{Provider: p, ID: id, Source: src}, nil
 	}
-	if best == nil {
-		return nil, fmt.Errorf("no configured Azure DevOps or GitHub source matches %s — add a source for that "+
-			"organization/server so its credentials can be used, or check the URL is a pull request link "+
-			"(…/_git/{repo}/pullrequest/{id} or …/{owner}/{repo}/pull/{number})", rawURL)
-	}
-	p, err := best.build()
-	if err != nil {
-		return nil, err
-	}
-	return &ResolvedPR{Provider: p, ID: best.id, Source: best.src}, nil
+	return nil, fmt.Errorf("no enabled Pull Request source is set up for the repository of %s, so it can't be read — "+
+		"the user can add one, or check the URL is a pull request link "+
+		"(…/_git/{repo}/pullrequest/{id} or …/{owner}/{repo}/pull/{number})", rawURL)
 }
 
-// PullRequestProviderFor reads the pull requests of the repository src
-// points at.
+// PullRequestProviderFor reads the pull requests of the repository a
+// pull-request source names.
 func PullRequestProviderFor(src *models.SourceDefinition, store secrets.Reader) (PullRequestProvider, error) {
+	if src.Type != models.SourcePullRequest {
+		return nil, fmt.Errorf("source %q is a %s source, not a pull-request source", src.Name, src.Type)
+	}
 	switch src.GetConfig("Provider") {
 	case "github":
 		g, err := newGitHubSource(src, store)
@@ -263,8 +243,7 @@ func PullRequestProviderFor(src *models.SourceDefinition, store secrets.Reader) 
 	case "", "api", "custom":
 		org, project, repo := adoSourceScope(src)
 		if org == "" || project == "" || repo == "" {
-			return nil, fmt.Errorf("source %q doesn't name an Azure DevOps repository — use a code, test code, "+
-				"documentation, commit-history or pull-request source of the repository", src.Name)
+			return nil, fmt.Errorf("source %q doesn't name an Azure DevOps repository", src.Name)
 		}
 		return newAdoPRClient(src, store, org, project, repo), nil
 	default:
@@ -272,51 +251,46 @@ func PullRequestProviderFor(src *models.SourceDefinition, store secrets.Reader) 
 	}
 }
 
-type adoPRRef struct {
-	org, project, repo string
-	id                 int
-}
-
 // matchAdoPR matches a pull request URL — {org}/{project}/_git/{repo}/
 // pullrequest/{id}, or {org}/_git/{repo}/pullrequest/{id} for a repository
-// named after its project — against an Azure DevOps source's organization.
-func matchAdoPR(src *models.SourceDefinition, u *url.URL) (adoPRRef, int, bool) {
+// named after its project — against an Azure DevOps source's repository and
+// returns the pull request's id.
+func matchAdoPR(src *models.SourceDefinition, u *url.URL) (int, bool) {
 	org, project, repo := adoSourceScope(src)
-	if org == "" {
-		return adoPRRef{}, 0, false
+	if org == "" || project == "" || repo == "" {
+		return 0, false
 	}
-	ou, err := url.Parse(org)
-	if err != nil || !strings.EqualFold(ou.Host, u.Host) {
-		return adoPRRef{}, 0, false
-	}
-	orgPath := strings.Trim(ou.Path, "/")
-	path := strings.Trim(u.Path, "/")
-	if orgPath != "" {
-		if !strings.HasPrefix(strings.ToLower(path), strings.ToLower(orgPath)+"/") {
-			return adoPRRef{}, 0, false
-		}
-		path = path[len(orgPath)+1:]
+	path, ok := pathUnder(u, org)
+	if !ok {
+		return 0, false
 	}
 	segs := strings.Split(path, "/")
 	if len(segs) >= 4 && segs[0] == "_git" {
 		segs = append([]string{segs[1]}, segs...) // project named like the repo
 	}
-	if len(segs) < 5 || segs[1] != "_git" || !strings.EqualFold(segs[3], "pullrequest") {
-		return adoPRRef{}, 0, false
+	if len(segs) < 5 || segs[1] != "_git" || !strings.EqualFold(segs[3], "pullrequest") ||
+		!strings.EqualFold(segs[0], project) || !strings.EqualFold(segs[2], repo) {
+		return 0, false
 	}
 	id, err := strconv.Atoi(segs[4])
-	if err != nil || id <= 0 {
-		return adoPRRef{}, 0, false
+	return id, err == nil && id > 0
+}
+
+// pathUnder returns u's path below base, a server or organization URL, when
+// u is on the same host and below it.
+func pathUnder(u *url.URL, base string) (string, bool) {
+	bu, err := url.Parse(base)
+	if err != nil || !strings.EqualFold(bu.Host, u.Host) {
+		return "", false
 	}
-	ref := adoPRRef{org: org, project: segs[0], repo: segs[2], id: id}
-	rank := 1
-	if strings.EqualFold(project, ref.project) {
-		rank = 2
-		if strings.EqualFold(repo, ref.repo) {
-			rank = 3
+	path := strings.Trim(u.Path, "/")
+	if bp := strings.Trim(bu.Path, "/"); bp != "" {
+		if !strings.HasPrefix(strings.ToLower(path), strings.ToLower(bp)+"/") {
+			return "", false
 		}
+		path = path[len(bp)+1:]
 	}
-	return ref, rank, true
+	return path, true
 }
 
 // adoSourceScope reads an Azure DevOps source's organization (collection)
@@ -360,47 +334,34 @@ func adoSourceScope(src *models.SourceDefinition) (org, project, repo string) {
 	return org, project, repo
 }
 
-type githubPRRef struct {
-	owner, repo string
-	id          int
+// matchGitHubPR matches {server}/{owner}/{repo}/pull/{number} against a
+// GitHub source's repository and returns the pull request's number.
+func matchGitHubPR(src *models.SourceDefinition, u *url.URL) (int, bool) {
+	segs, ok := githubRepoPath(src, u)
+	if !ok || len(segs) < 2 || segs[0] != "pull" {
+		return 0, false
+	}
+	id, err := strconv.Atoi(segs[1])
+	return id, err == nil && id > 0
 }
 
-// matchGitHubPR matches {server}/{owner}/{repo}/pull/{number} against a
-// GitHub source's server.
-func matchGitHubPR(src *models.SourceDefinition, u *url.URL) (githubPRRef, int, bool) {
+// githubRepoPath returns the path segments of u below a GitHub source's
+// repository, when u is in it.
+func githubRepoPath(src *models.SourceDefinition, u *url.URL) ([]string, bool) {
 	_, webBase, err := GitHubBases(src.GetConfig("GitHubUrl"))
 	if err != nil {
-		return githubPRRef{}, 0, false
+		return nil, false
 	}
-	wu, err := url.Parse(webBase)
-	if err != nil || !strings.EqualFold(wu.Host, u.Host) {
-		return githubPRRef{}, 0, false
-	}
-	path := strings.Trim(u.Path, "/")
-	if base := strings.Trim(wu.Path, "/"); base != "" {
-		rest, ok := strings.CutPrefix(path, base+"/")
-		if !ok {
-			return githubPRRef{}, 0, false
-		}
-		path = rest
+	path, ok := pathUnder(u, webBase)
+	if !ok {
+		return nil, false
 	}
 	segs := strings.Split(path, "/")
-	if len(segs) < 4 || segs[2] != "pull" {
-		return githubPRRef{}, 0, false
+	if len(segs) < 3 || !strings.EqualFold(segs[0], strings.TrimSpace(src.GetConfig("GitHubOwner"))) ||
+		!strings.EqualFold(segs[1], strings.TrimSpace(src.GetConfig("GitHubRepo"))) {
+		return nil, false
 	}
-	id, err := strconv.Atoi(segs[3])
-	if err != nil || id <= 0 {
-		return githubPRRef{}, 0, false
-	}
-	ref := githubPRRef{owner: segs[0], repo: segs[1], id: id}
-	rank := 1
-	if strings.EqualFold(src.GetConfig("GitHubOwner"), ref.owner) {
-		rank = 2
-		if strings.EqualFold(src.GetConfig("GitHubRepo"), ref.repo) {
-			rank = 3
-		}
-	}
-	return ref, rank, true
+	return segs[2:], true
 }
 
 // SelectChanges picks the changes Diff should render: the one at path (a

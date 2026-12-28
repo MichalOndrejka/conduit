@@ -30,7 +30,7 @@ func pullRequestRequestSchema() map[string]any {
 			"iterations or commits.",
 		"oneOf": []any{
 			variant("list", map[string]any{
-				"source_id": str("A configured Azure DevOps or GitHub source of the repository (ids from source_sync status mode)"),
+				"source_id": str("The repository's Pull Request source (ids from source_sync status mode)"),
 				"status":    map[string]any{"type": "string", "enum": []string{"active", "completed", "abandoned", "all"}, "description": "Default active"},
 				"author":    str(`Optional: "me" (the token's owner), an email (Azure DevOps) or a login (GitHub)`),
 				"reviewer": str(`Optional: "me", an email (Azure DevOps) or a login (GitHub). On GitHub this matches pull ` +
@@ -61,10 +61,10 @@ func RegisterPullRequestTool(s *server.MCPServer, srcs SourceLister, store secre
 	tool := mcp.NewTool("search_pull_request",
 		mcp.WithDescription(`Find and read Azure DevOps and GitHub pull requests, live from the provider, for code `+
 			`review and questions about changes. Read-only; nothing is indexed, so every answer is current. `+
-			`{"mode":"list","source_id":...} finds pull requests of a configured repository (a Pull Requests `+
-			`source, or any source of the repository; ids from source_sync status mode) by status, author, reviewer `+
-			`("me" works) and target branch, newest first. Every other mode takes the pull request's web URL, which is `+
-			`matched to a configured source of the same organization or server for credentials. `+
+			`{"mode":"list","source_id":...} finds pull requests of a Pull Request source's repository `+
+			`(ids from source_sync status mode) by status, author, reviewer `+
+			`("me" works) and target branch, newest first. Every other mode takes the pull request's web URL, which `+
+			`must be of a repository with an enabled Pull Request source; no other repository can be read. `+
 			`Typical review: request={"mode":"get","url":...} for the title, description, branches, reviewers and votes, `+
 			`linked work items and checks; {"mode":"files","url":...} for the changed files with +/- counts; then `+
 			`{"mode":"diff","url":...,"path":...} for one file's unified diff (merge base → head), or "page" for 20 files `+
@@ -121,6 +121,9 @@ func handlePullRequestRequest(ctx context.Context, args map[string]any, srcs Sou
 		for i := range all {
 			if all[i].ID != id {
 				continue
+			}
+			if all[i].Disabled {
+				return nil, fmt.Errorf("source %q is disabled", all[i].Name)
 			}
 			recordSource(ctx, &all[i])
 			p, err := sources.PullRequestProviderFor(&all[i], store)

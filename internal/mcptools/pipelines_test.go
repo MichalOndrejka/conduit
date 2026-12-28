@@ -138,6 +138,8 @@ func TestPipelineTool_RequestErrors(t *testing.T) {
 	two := append(fakeSources{}, srcs...)
 	two = append(two, models.SourceDefinition{ID: "ci2", Name: "Nightly", Type: models.SourcePipelineRun,
 		Config: map[string]string{"Provider": "api", "AdoOrg": "https://ado.example/org", "AdoProject": "proj", "DefinitionId": "13"}})
+	off := append(fakeSources{}, srcs...)
+	off[0].Disabled = true
 	code := fakeSources{{ID: "code", Type: models.SourceCodeRepo, Config: map[string]string{"Provider": "api"}}}
 	for name, c := range map[string]struct {
 		srcs fakeSources
@@ -150,6 +152,7 @@ func TestPipelineTool_RequestErrors(t *testing.T) {
 		"ambiguous source":    {two, map[string]any{"mode": "list"}},
 		"no pipeline sources": {code, map[string]any{"mode": "list"}},
 		"not a pipeline":      {code, map[string]any{"mode": "list", "source_id": "code"}},
+		"disabled source":     {off, map[string]any{"mode": "get", "source_id": "ci", "run_id": float64(3)}},
 		"unknown source":      {srcs, map[string]any{"mode": "list", "source_id": "nope"}},
 		"unmatched url":       {srcs, map[string]any{"mode": "get", "url": "https://elsewhere.example/org/proj/_build/results?buildId=3"}},
 	} {

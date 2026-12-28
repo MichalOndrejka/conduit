@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -526,24 +527,105 @@ func TestPipelineProviderForErrors(t *testing.T) {
 	}
 }
 
+// Only runs of a pipeline that an enabled Pipeline Run source names can be
+// read, by link or by id, even where a source's credentials reach others.
 func TestResolvePipelineRunURL(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		build := func(id, def int, path string) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "status": "completed", "finishTime": "2026-10-14T08:00:00Z",
+				"definition": map[string]any{"id": def, "path": path}})
+		}
+		switch r.URL.Path {
+		case "/org/proj/_apis/build/builds/42":
+			build(42, 12, `\`)
+		case "/org/proj/_apis/build/builds/43":
+			build(43, 13, `\Release\Services`)
+		case "/org/proj/_apis/build/builds/44":
+			build(44, 14, `\Secret`)
+		case "/org/proj/_apis/build/builds/45":
+			build(45, 15, "") // a server that doesn't say the folder
+		case "/org/proj/_apis/build/definitions":
+			_ = json.NewEncoder(w).Encode(map[string]any{"value": []any{map[string]any{"id": 15, "name": "D", "path": `\Release\Sub`}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	src := func(id, typ string, disabled bool, cfg map[string]string) models.SourceDefinition {
+		s := *pipelineSrc(srv.URL+"/org", cfg)
+		s.ID, s.Name, s.Type, s.Disabled = id, id, typ, disabled
+		return s
+	}
+	folder := map[string]string{"DefinitionId": "", "PipelineFolder": `\Release`}
 	all := []models.SourceDefinition{
-		{ID: "code", Type: models.SourceCodeRepo, Config: map[string]string{"Provider": "api", "AdoOrg": "https://ado.example/org", "AdoProject": "proj"}},
-		{ID: "ci", Type: models.SourcePipelineRun, Config: map[string]string{"Provider": "api", "AdoOrg": "https://ado.example/org", "AdoProject": "proj", "DefinitionId": "12"}},
-		{ID: "gh", Type: models.SourceCodeRepo, Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}},
+		src("code", models.SourceCodeRepo, false, nil),
+		src("off", models.SourcePipelineRun, true, map[string]string{"DefinitionId": "14"}),
+		src("broken", models.SourcePipelineRun, false, map[string]string{"DefinitionId": "x"}),
+		src("ci", models.SourcePipelineRun, false, nil),
+		src("release", models.SourcePipelineRun, false, folder),
 	}
-	r, err := ResolvePipelineRunURL("https://ado.example/org/proj/_build/results?buildId=42&view=logs", all, fakeSecrets{})
-	if err != nil || r.RunID != 42 || r.Source.ID != "ci" {
-		t.Fatalf("ado: %+v %v", r, err)
+	link := func(id int) string {
+		return fmt.Sprintf("%s/org/proj/_build/results?buildId=%d&view=logs", srv.URL, id)
 	}
-	r, err = ResolvePipelineRunURL("https://github.com/acme/app/actions/runs/777/job/1", all, fakeSecrets{})
-	if err != nil || r.RunID != 777 || r.Source.ID != "gh" {
-		t.Fatalf("github: %+v %v", r, err)
+	for id, want := range map[int]string{42: "ci", 43: "release", 45: "release"} {
+		r, err := ResolvePipelineRunURL(ctx, link(id), all, fakeSecrets{})
+		if err != nil || r.RunID != int64(id) || r.Source.ID != want {
+			t.Errorf("run %d: %+v %v, want it from %s", id, r, err, want)
+		}
 	}
-	for _, bad := range []string{"https://ado.example/org/proj/_build/results", "https://other.example/org/proj/_build/results?buildId=1",
-		"https://github.com/acme/app/pull/3", "not a url"} {
-		if _, err := ResolvePipelineRunURL(bad, all, fakeSecrets{}); err == nil {
+	working := append(slices.Clone(all[:2]), all[3:]...)
+	if _, err := ResolvePipelineRunURL(ctx, link(44), working, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "no enabled Pipeline Run source covers") {
+		t.Errorf("a pipeline no enabled source names: %v", err)
+	}
+	if _, err := ResolvePipelineRunURL(ctx, link(44), all, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), `source "broken"`) {
+		t.Errorf("a failing source should be named when no other covers the run: %v", err)
+	}
+
+	// The same run by id, through each source; it is cached by now.
+	ci, err := PipelineProviderFor(&all[3], fakeSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, read := range map[string]func() error{
+		"get":   func() error { _, _, err := ci.Get(ctx, 43); return err },
+		"steps": func() error { _, _, err := ci.Steps(ctx, 43); return err },
+		"tests": func() error { _, _, err := ci.Tests(ctx, 43); return err },
+		"log":   func() error { _, _, err := ci.Log(ctx, 43, 1); return err },
+		"files": func() error { _, _, err := ci.TestAttachments(ctx, 43, nil); return err },
+	} {
+		if err := read(); !errors.Is(err, ErrRunNotCovered) {
+			t.Errorf("%s of another source's run: %v, want ErrRunNotCovered", name, err)
+		}
+	}
+	for _, bad := range []string{srv.URL + "/org/proj/_build/results", "https://other.example/org/proj/_build/results?buildId=42",
+		srv.URL + "/org/else/_build/results?buildId=42", "https://github.com/acme/app/pull/3", "not a url"} {
+		if _, err := ResolvePipelineRunURL(ctx, bad, working, fakeSecrets{}); err == nil {
 			t.Errorf("%s: want an error", bad)
+		}
+	}
+}
+
+func TestResolvePipelineRunURL_GitHubWorkflows(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeGitHub(t)
+	f.handleJSON("/actions/runs/1", map[string]any{"id": 1, "workflow_id": 77, "status": "completed", "path": ".github/workflows/ci.yml@main"})
+	f.handleJSON("/actions/runs/2", map[string]any{"id": 2, "workflow_id": 78, "status": "completed", "path": ".github/workflows/deploy.yml"})
+	f.handleJSON("/actions/runs/3", map[string]any{"id": 3, "workflow_id": 77, "status": "completed"}) // no file given
+	f.handleJSON("/actions/workflows/ci.yml", map[string]any{"id": 77, "path": ".github/workflows/ci.yml"})
+	resolve := func(run int, workflow string) error {
+		all := []models.SourceDefinition{{ID: "gh", Type: models.SourcePipelineRun, Config: map[string]string{
+			"Provider": "github", "GitHubUrl": f.srv.URL, "GitHubOwner": "acme", "GitHubRepo": "app", "Workflow": workflow}}}
+		_, err := ResolvePipelineRunURL(ctx, fmt.Sprintf("%s/acme/app/actions/runs/%d/job/1", f.srv.URL, run), all, fakeSecrets{})
+		return err
+	}
+	for _, c := range []struct {
+		run      int
+		workflow string
+		wantOK   bool
+	}{{1, "ci.yml", true}, {1, "77", true}, {2, "ci.yml", false}, {2, "ci.yml, 78", true}, {3, "ci.yml", true}, {3, "deploy.yml", false}} {
+		if err := resolve(c.run, c.workflow); (err == nil) != c.wantOK {
+			t.Errorf("run %d through workflows %q: %v, want ok=%v", c.run, c.workflow, err, c.wantOK)
 		}
 	}
 }

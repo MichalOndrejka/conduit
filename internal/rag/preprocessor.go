@@ -65,7 +65,7 @@ func NewDocumentPreprocessor(cfg *config.AppConfig) *DocumentPreprocessor {
 	if prompt == "" {
 		prompt = defaultPreprocessPrompt
 	}
-	concurrency := effectiveConcurrency(pc.Concurrency)
+	concurrency := cfg.RequestsPerSync()
 	base := pc.BaseURL
 	if base == "" {
 		base = "http://localhost:11434/v1"

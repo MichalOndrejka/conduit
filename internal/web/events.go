@@ -227,6 +227,24 @@ type sourceStatus struct {
 	Live           bool                 `json:"live"`         // read live by its tool: never synced
 }
 
+// syncActivity is how long the sources now queued or syncing have been at
+// it, as the "sync" event sends it. ElapsedMs is null while none are.
+type syncActivity struct {
+	ElapsedMs *int64 `json:"elapsed_ms"`
+}
+
+func (s *Server) syncElapsed() syncActivity {
+	if s.sync == nil {
+		return syncActivity{}
+	}
+	since, ok := s.sync.Progress().ActiveSince()
+	if !ok {
+		return syncActivity{}
+	}
+	ms := time.Since(since).Milliseconds()
+	return syncActivity{ElapsedMs: &ms}
+}
+
 // statusSnapshot is every source's live state. wait bounds how long it
 // waits for vector counts that aren't cached; those not ready by then are
 // sent as null and follow in a later event.
@@ -307,6 +325,16 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		data, err := json.Marshal(out)
 		if err != nil {
+			return err
+		}
+		// The banner's elapsed time, sent first so the page has it when the
+		// status arrives. As elapsed milliseconds, not a timestamp, so a
+		// browser clock set differently from the server's can't skew it.
+		elapsed, err := json.Marshal(s.syncElapsed())
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: sync\ndata: %s\n\n", elapsed); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
