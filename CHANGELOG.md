@@ -66,4 +66,4 @@ are indented two spaces.
 
 ### Security
 
-- Built with Go 1.27.4, which fixes an HTTP server crash in the standard library (GO-2026-6859).
+- Built with Go 1.27.5, which fixes vulnerabilities in the standard library, among them an HTTP server crash (GO-2026-6859) and excessive CPU and memory use when handling HTTP requests and JSON (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7051).
