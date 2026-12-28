@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ type adoBuild struct {
 	Definition    struct {
 		ID       int    `json:"id"`
 		Name     string `json:"name"`
+		Path     string `json:"path"` // its folder
 		Revision int    `json:"revision"`
 	} `json:"definition"`
 	// Parameters is the JSON object of variables set at queue time.
@@ -226,8 +228,7 @@ func testNameOf(r adoTestResult) string {
 
 // adoPipelineClient reads one Azure DevOps project's runs. Listings are
 // scoped to definitionIDs, or to every pipeline under folder (subfolders
-// included, resolved on each listing so pipelines added later count); a
-// client resolved from a run URL has neither and can't list.
+// included, resolved on each listing so pipelines added later count).
 type adoPipelineClient struct {
 	api           *APISource // auth, headers and TLS settings of the matched source
 	client        *http.Client
@@ -277,6 +278,27 @@ func (c *adoPipelineClient) pipelinesKey() string {
 
 // resolvesPipelines: a folder's runs are listed by its pipelines' ids.
 func (c *adoPipelineClient) resolvesPipelines() bool { return c.folder != "" }
+
+// covers: the run's definition is a configured one, or lies in the folder.
+// A server that doesn't say the definition's folder is asked for the
+// folder's pipelines.
+func (c *adoPipelineClient) covers(ctx context.Context, s *PipelineRunSummary) (bool, error) {
+	if s.ado == nil {
+		return false, nil
+	}
+	def := s.ado.Definition
+	if c.folder == "" {
+		return slices.Contains(c.definitionIDs, def.ID), nil
+	}
+	if def.Path != "" {
+		return inFolder(def.Path, c.folder), nil
+	}
+	defs, err := c.folderDefinitions(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(defs, func(d adoDefinitionRef) bool { return d.ID == def.ID }), nil
+}
 
 // pipelines reads the source's pipelines: the folder's (subfolders
 // included), sorted by folder and name, or the configured ids in their

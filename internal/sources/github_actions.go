@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,8 +69,8 @@ type githubAnnotation struct {
 	Message         string `json:"message"`
 }
 
-// githubPipelineClient reads one repository's workflow runs; workflows
-// (none when resolved from a run URL) scope listings.
+// githubPipelineClient reads the runs of one repository's configured
+// workflows.
 type githubPipelineClient struct {
 	g         *GitHubSource
 	workflows []string
@@ -83,6 +84,31 @@ func (c *githubPipelineClient) pipelinesKey() string {
 
 // resolvesPipelines: workflows are listed by their configured file or id.
 func (c *githubPipelineClient) resolvesPipelines() bool { return false }
+
+// covers: the run's workflow is a configured one, by id or file name. A
+// server that doesn't say the run's workflow file is asked for the
+// configured workflows' ids.
+func (c *githubPipelineClient) covers(ctx context.Context, s *PipelineRunSummary) (bool, error) {
+	if s.gh == nil {
+		return false, nil
+	}
+	file, _, _ := strings.Cut(s.gh.Path, "@") // may end in @{ref}
+	file = file[strings.LastIndex(file, "/")+1:]
+	id := strconv.FormatInt(s.gh.WorkflowID, 10)
+	for _, wf := range c.workflows {
+		if wf == id || (file != "" && wf == file) {
+			return true, nil
+		}
+	}
+	if file != "" {
+		return false, nil
+	}
+	infos, err := c.pipelines(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(infos, func(pi PipelineInfo) bool { return pi.ID == s.gh.WorkflowID }), nil
+}
 
 // pipelines reads each configured workflow, in the configured order.
 func (c *githubPipelineClient) pipelines(ctx context.Context) ([]PipelineInfo, error) {
@@ -216,8 +242,19 @@ func (c *githubPipelineClient) summaryOf(r *githubRun) PipelineRunSummary {
 }
 
 // log reads a job's complete log. GitHub deletes logs past the repository's
-// retention; that is said instead of failing.
+// retention; that is said instead of failing. GitHub addresses a job's log
+// by the job alone, so the job is first checked to be of this run: another
+// run's may be of a workflow the source doesn't cover.
 func (c *githubPipelineClient) log(ctx context.Context, s *PipelineRunSummary, jobID int64) (string, error) {
+	var job struct {
+		RunID int64 `json:"run_id"`
+	}
+	if _, err := c.g.getJSON(ctx, fmt.Sprintf("%s/actions/jobs/%d", c.g.repoAPI(), jobID), &job); err != nil {
+		return "", fmt.Errorf("reading job %d: %w", jobID, err)
+	}
+	if job.RunID != s.ID {
+		return "", fmt.Errorf("job %d is not of run %d — take log_id from the run's steps", jobID, s.ID)
+	}
 	data, _, err := c.g.get(ctx, fmt.Sprintf("%s/actions/jobs/%d/logs", c.g.repoAPI(), jobID), "")
 	var se *httpStatusError
 	switch {

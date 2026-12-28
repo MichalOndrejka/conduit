@@ -17,34 +17,35 @@ func adoSrc(id string, disabled bool, cfg map[string]string) models.SourceDefini
 	for k, v := range cfg {
 		full[k] = v
 	}
-	return models.SourceDefinition{ID: id, Name: id, Type: models.SourceGitCommits, Disabled: disabled, Config: full}
+	return models.SourceDefinition{ID: id, Name: id, Type: models.SourcePullRequest, Disabled: disabled, Config: full}
 }
 
-func TestResolvePullRequestURL_AdoPrefersSameRepo(t *testing.T) {
-	all := []models.SourceDefinition{
-		adoSrc("org-only", false, map[string]string{"AdoOrg": "https://dev.azure.com/acme", "AdoProject": "Other"}),
-		adoSrc("same-repo-disabled", true, map[string]string{
-			"Url": "https://dev.azure.com/acme/Shop/_apis/git/repositories/web/commits?api-version=7.1"}),
-		adoSrc("same-repo", false, map[string]string{
-			"Url": "https://dev.azure.com/acme/Shop/_apis/git/repositories/web/commits?api-version=7.1"}),
-		adoSrc("other-org", false, map[string]string{"AdoOrg": "https://dev.azure.com/zzz", "AdoProject": "Shop"}),
+// Only an enabled Pull Request source of the very repository lets a pull
+// request be read; other sources' credentials are never borrowed.
+func TestResolvePullRequestURL_AdoNeedsItsOwnSource(t *testing.T) {
+	repo := map[string]string{"Url": "https://dev.azure.com/acme/Shop/_apis/git/repositories/web/pullrequests"}
+	code := adoSrc("code", false, repo)
+	code.Type = models.SourceCodeRepo
+	others := []models.SourceDefinition{
+		code,
+		adoSrc("disabled", true, repo),
+		adoSrc("other-repo", false, map[string]string{"AdoOrg": "https://dev.azure.com/acme", "AdoProject": "Shop", "AdoRepo": "api"}),
+		adoSrc("other-project", false, map[string]string{"AdoOrg": "https://dev.azure.com/acme", "AdoProject": "Other", "AdoRepo": "web"}),
+		adoSrc("no-repo", false, map[string]string{"AdoOrg": "https://dev.azure.com/acme", "AdoProject": "Shop"}),
 	}
-	pr, err := ResolvePullRequestURL("https://dev.azure.com/acme/Shop/_git/web/pullrequest/12?_a=files", all, fakeSecrets{})
+	const link = "https://dev.azure.com/acme/Shop/_git/web/pullrequest/12?_a=files"
+	if pr, err := ResolvePullRequestURL(link, others, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "no enabled Pull Request source") {
+		t.Fatalf("got %+v, %v; want a refusal", pr, err)
+	}
+	pr, err := ResolvePullRequestURL(link, append(others, adoSrc("prs", false, repo)), fakeSecrets{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pr.ID != 12 || pr.Source.ID != "same-repo" {
-		t.Fatalf("got id %d from %s, want 12 from same-repo", pr.ID, pr.Source.ID)
+	if pr.ID != 12 || pr.Source.ID != "prs" {
+		t.Fatalf("got id %d from %s, want 12 from prs", pr.ID, pr.Source.ID)
 	}
 	if got := pr.Provider.WebURL(12); got != "https://dev.azure.com/acme/Shop/_git/web/pullrequest/12" {
 		t.Errorf("web url %s", got)
-	}
-
-	// A disabled source of the same repository is still closer than an
-	// enabled one of another project.
-	pr, err = ResolvePullRequestURL("https://dev.azure.com/acme/Shop/_git/web/pullrequest/12", all[:2], fakeSecrets{})
-	if err != nil || pr.Source.ID != "same-repo-disabled" {
-		t.Fatalf("got %v, %v; want same-repo-disabled", pr, err)
 	}
 }
 
@@ -69,7 +70,7 @@ func TestAdoPR_IdentityByEmail(t *testing.T) {
 
 func TestResolvePullRequestURL_AdoServerCollectionAndProjectNamedRepo(t *testing.T) {
 	all := []models.SourceDefinition{
-		adoSrc("tfs", false, map[string]string{"AdoOrg": "https://tfs.corp/tfs/DefaultCollection", "AdoProject": "Billing"}),
+		adoSrc("tfs", false, map[string]string{"AdoOrg": "https://tfs.corp/tfs/DefaultCollection", "AdoProject": "Billing", "AdoRepo": "Billing"}),
 	}
 	pr, err := ResolvePullRequestURL("https://tfs.corp/tfs/DefaultCollection/_git/Billing/pullrequest/3", all, fakeSecrets{})
 	if err != nil {
@@ -83,9 +84,9 @@ func TestResolvePullRequestURL_AdoServerCollectionAndProjectNamedRepo(t *testing
 
 func TestResolvePullRequestURL_GitHub(t *testing.T) {
 	all := []models.SourceDefinition{
-		{ID: "gh-other", Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "lib"}},
-		{ID: "gh", Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}},
-		{ID: "ghe", Config: map[string]string{"Provider": "github", "GitHubUrl": "https://git.corp", "GitHubOwner": "acme", "GitHubRepo": "app"}},
+		{ID: "gh-other", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "lib"}},
+		{ID: "gh", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}},
+		{ID: "ghe", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github", "GitHubUrl": "https://git.corp", "GitHubOwner": "acme", "GitHubRepo": "app"}},
 	}
 	pr, err := ResolvePullRequestURL("https://github.com/acme/app/pull/45/files", all, fakeSecrets{})
 	if err != nil {
@@ -93,6 +94,9 @@ func TestResolvePullRequestURL_GitHub(t *testing.T) {
 	}
 	if pr.ID != 45 || pr.Source.ID != "gh" {
 		t.Fatalf("got #%d from %s", pr.ID, pr.Source.ID)
+	}
+	if _, err := ResolvePullRequestURL("https://github.com/acme/web/pull/45", all, fakeSecrets{}); err == nil {
+		t.Fatal("want an error for a repository without a source")
 	}
 	if _, err := ResolvePullRequestURL("https://gitlab.com/acme/app/-/merge_requests/1", all, fakeSecrets{}); err == nil {
 		t.Fatal("want an error for a URL no source matches")
@@ -376,7 +380,7 @@ func TestAdoPR_IdentitiesAPI(t *testing.T) {
 
 func githubPR7(t *testing.T, f *fakeGitHub) PullRequestProvider {
 	t.Helper()
-	s := models.SourceDefinition{ID: "gh", Config: map[string]string{
+	s := models.SourceDefinition{ID: "gh", Type: models.SourcePullRequest, Config: map[string]string{
 		"Provider": "github", "GitHubUrl": f.srv.URL, "GitHubOwner": "acme", "GitHubRepo": "app", "Token": "gh"}}
 	pr, err := ResolvePullRequestURL(f.srv.URL+"/acme/app/pull/7", []models.SourceDefinition{s}, fakeSecrets{"gh": "tok"})
 	if err != nil {

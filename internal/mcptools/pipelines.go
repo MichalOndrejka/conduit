@@ -35,7 +35,7 @@ func pipelineRequestSchema() map[string]any {
 	sourceID := str("A configured pipeline-run source (ids from source_sync status mode). May be omitted when exactly " +
 		"one pipeline-run source is enabled")
 	runID := num("The run's id: Azure DevOps buildId, GitHub Actions run id")
-	runURL := str("Instead of source_id + run_id: the run's web link, e.g. " +
+	runURL := str("Instead of source_id + run_id: the web link of a run of a covered pipeline, e.g. " +
 		"https://dev.azure.com/org/Project/_build/results?buildId=1234 or https://github.com/owner/repo/actions/runs/567")
 	variant := func(m string, props map[string]any, required ...string) map[string]any {
 		props["mode"] = map[string]any{"const": m}
@@ -97,7 +97,8 @@ func RegisterPipelineTool(s *server.MCPServer, srcs SourceLister, store secrets.
 	tool := mcp.NewTool("search_pipeline_run",
 		mcp.WithDescription(`Read pipeline runs (Azure DevOps builds, GitHub Actions workflow runs) live from the `+
 			`provider — anything about a run, not only its failures. Read-only; nothing is indexed, so every answer is current. `+
-			`A source covers one or several pipelines (Azure DevOps by ids or a whole folder; GitHub workflows): `+
+			`A source covers one or several pipelines (Azure DevOps by ids or a whole folder; GitHub workflows), and only `+
+			`runs of pipelines an enabled source covers can be read: `+
 			`{"mode":"pipelines"} lists them with id, name, folder (or workflow file) and web_url. `+
 			`{"mode":"list"} returns the latest runs of the source's pipelines merged, newest first (5 by default), each `+
 			`naming its pipeline, with result, status, reason, branch, commit, requester, timing and web_url — narrow to `+
@@ -198,7 +199,7 @@ func handlePipelineRequest(ctx context.Context, args map[string]any, srcs Source
 		runID int64
 	)
 	if u := str("url"); u != "" {
-		r, err := sources.ResolvePipelineRunURL(u, all, store)
+		r, err := sources.ResolvePipelineRunURL(ctx, u, all, store)
 		if err != nil {
 			return nil, err
 		}
@@ -335,6 +336,9 @@ func pipelineSource(all []models.SourceDefinition, id string) (*models.SourceDef
 				if all[i].Type != models.SourcePipelineRun {
 					return nil, fmt.Errorf("source %q is a %s source, not a pipeline-run source", all[i].Name, all[i].Type)
 				}
+				if all[i].Disabled {
+					return nil, fmt.Errorf("source %q is disabled", all[i].Name)
+				}
 				return &all[i], nil
 			}
 		}
@@ -352,7 +356,7 @@ func pipelineSource(all []models.SourceDefinition, id string) (*models.SourceDef
 	case 1:
 		return found[0], nil
 	case 0:
-		return nil, fmt.Errorf("no pipeline-run source is configured — add one for the pipeline, or pass the run's url")
+		return nil, fmt.Errorf("no pipeline-run source is enabled — the user can add one for the pipeline")
 	default:
 		return nil, fmt.Errorf("several pipeline-run sources are configured; pass source_id, one of: %s", strings.Join(names, ", "))
 	}

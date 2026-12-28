@@ -25,54 +25,52 @@ func TestMatchGitHubPR(t *testing.T) {
 		return &models.SourceDefinition{ID: "gh", Config: full}
 	}
 	cases := []struct {
-		name     string
-		cfg      map[string]string
-		url      string
-		wantOK   bool
-		wantRank int
+		name   string
+		cfg    map[string]string
+		url    string
+		wantOK bool
 	}{
-		{"same repository", nil, "https://github.com/acme/app/pull/3", true, 3},
-		{"same owner", nil, "https://github.com/acme/lib/pull/3", true, 2},
-		{"same server", nil, "https://github.com/other/lib/pull/3", true, 1},
-		{"other server", nil, "https://git.corp/acme/app/pull/3", false, 0},
-		{"invalid server", map[string]string{"GitHubUrl": "ftp://x"}, "https://github.com/acme/app/pull/3", false, 0},
-		{"server under a path", map[string]string{"GitHubUrl": "https://git.corp/gh"}, "https://git.corp/gh/acme/app/pull/3", true, 3},
-		{"outside the server's path", map[string]string{"GitHubUrl": "https://git.corp/gh"}, "https://git.corp/acme/app/pull/3", false, 0},
-		{"not a pull request", nil, "https://github.com/acme/app/issues/3", false, 0},
-		{"too short", nil, "https://github.com/acme/app", false, 0},
-		{"non-numeric id", nil, "https://github.com/acme/app/pull/abc", false, 0},
-		{"zero id", nil, "https://github.com/acme/app/pull/0", false, 0},
+		{"same repository", nil, "https://github.com/acme/app/pull/3", true},
+		{"same owner", nil, "https://github.com/acme/lib/pull/3", false},
+		{"same server", nil, "https://github.com/other/lib/pull/3", false},
+		{"other server", nil, "https://git.corp/acme/app/pull/3", false},
+		{"invalid server", map[string]string{"GitHubUrl": "ftp://x"}, "https://github.com/acme/app/pull/3", false},
+		{"server under a path", map[string]string{"GitHubUrl": "https://git.corp/gh"}, "https://git.corp/gh/acme/app/pull/3", true},
+		{"outside the server's path", map[string]string{"GitHubUrl": "https://git.corp/gh"}, "https://git.corp/acme/app/pull/3", false},
+		{"not a pull request", nil, "https://github.com/acme/app/issues/3", false},
+		{"too short", nil, "https://github.com/acme/app", false},
+		{"non-numeric id", nil, "https://github.com/acme/app/pull/abc", false},
+		{"zero id", nil, "https://github.com/acme/app/pull/0", false},
 	}
 	for _, c := range cases {
 		u, err := url.Parse(c.url)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, rank, ok := matchGitHubPR(github(c.cfg), u)
-		if ok != c.wantOK || rank != c.wantRank || (ok && ref.id != 3) {
-			t.Errorf("%s: ok=%v rank=%d ref=%+v, want ok=%v rank=%d", c.name, ok, rank, ref, c.wantOK, c.wantRank)
+		id, ok := matchGitHubPR(github(c.cfg), u)
+		if ok != c.wantOK || (ok && id != 3) {
+			t.Errorf("%s: ok=%v id=%d, want ok=%v", c.name, ok, id, c.wantOK)
 		}
 	}
 }
 
 func TestMatchAdoPR(t *testing.T) {
 	cases := []struct {
-		name     string
-		org      string
-		url      string
-		wantOK   bool
-		wantRank int
+		name   string
+		org    string
+		url    string
+		wantOK bool
 	}{
-		{"same repository", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/pullrequest/9", true, 3},
-		{"same project", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/other/pullrequest/9", true, 2},
-		{"same organization", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Else/_git/other/pullrequest/9", true, 1},
-		{"repository named like its project", "https://dev.azure.com/acme", "https://dev.azure.com/acme/_git/Shop/pullrequest/9", true, 2},
-		{"other organization", "https://dev.azure.com/acme", "https://dev.azure.com/corp/Shop/_git/web/pullrequest/9", false, 0},
-		{"other host", "https://dev.azure.com/acme", "https://tfs.corp/acme/Shop/_git/web/pullrequest/9", false, 0},
-		{"collection-less server", "https://tfs.corp", "https://tfs.corp/Shop/_git/web/pullrequest/9", true, 3},
-		{"not a pull request", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/commit/9", false, 0},
-		{"too short", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web", false, 0},
-		{"non-numeric id", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/pullrequest/x", false, 0},
+		{"same repository", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/pullrequest/9", true},
+		{"same project", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/other/pullrequest/9", false},
+		{"same organization", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Else/_git/other/pullrequest/9", false},
+		{"another repository, named like its project", "https://dev.azure.com/acme", "https://dev.azure.com/acme/_git/Shop/pullrequest/9", false},
+		{"other organization", "https://dev.azure.com/acme", "https://dev.azure.com/corp/Shop/_git/web/pullrequest/9", false},
+		{"other host", "https://dev.azure.com/acme", "https://tfs.corp/acme/Shop/_git/web/pullrequest/9", false},
+		{"collection-less server", "https://tfs.corp", "https://tfs.corp/Shop/_git/web/pullrequest/9", true},
+		{"not a pull request", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/commit/9", false},
+		{"too short", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web", false},
+		{"non-numeric id", "https://dev.azure.com/acme", "https://dev.azure.com/acme/Shop/_git/web/pullrequest/x", false},
 	}
 	for _, c := range cases {
 		s := adoSrc("ado", false, map[string]string{"AdoOrg": c.org, "AdoProject": "Shop", "AdoRepo": "web"})
@@ -80,19 +78,19 @@ func TestMatchAdoPR(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, rank, ok := matchAdoPR(&s, u)
-		if ok != c.wantOK || rank != c.wantRank || (ok && ref.id != 9) {
-			t.Errorf("%s: ok=%v rank=%d ref=%+v, want ok=%v rank=%d", c.name, ok, rank, ref, c.wantOK, c.wantRank)
+		id, ok := matchAdoPR(&s, u)
+		if ok != c.wantOK || (ok && id != 9) {
+			t.Errorf("%s: ok=%v id=%d, want ok=%v", c.name, ok, id, c.wantOK)
 		}
 	}
 	// A source that names no organization matches nothing.
-	if _, _, ok := matchAdoPR(&models.SourceDefinition{Config: map[string]string{}}, &url.URL{Host: "x"}); ok {
+	if _, ok := matchAdoPR(&models.SourceDefinition{Config: map[string]string{}}, &url.URL{Host: "x"}); ok {
 		t.Error("a source without an organization matched")
 	}
 }
 
 func TestPullRequestProviderFor_Providers(t *testing.T) {
-	gh := &models.SourceDefinition{Name: "GH", Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}}
+	gh := &models.SourceDefinition{Name: "GH", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github", "GitHubOwner": "acme", "GitHubRepo": "app"}}
 	p, err := PullRequestProviderFor(gh, fakeSecrets{})
 	if err != nil {
 		t.Fatal(err)
@@ -100,12 +98,16 @@ func TestPullRequestProviderFor_Providers(t *testing.T) {
 	if got := p.WebURL(4); got != "https://github.com/acme/app/pull/4" {
 		t.Errorf("WebURL = %s", got)
 	}
-	if _, err := PullRequestProviderFor(&models.SourceDefinition{Config: map[string]string{"Provider": "github"}}, fakeSecrets{}); err == nil {
+	if _, err := PullRequestProviderFor(&models.SourceDefinition{Type: models.SourcePullRequest, Config: map[string]string{"Provider": "github"}}, fakeSecrets{}); err == nil {
 		t.Error("a GitHub source without a repository should fail")
 	}
-	if _, err := PullRequestProviderFor(&models.SourceDefinition{Name: "X", Config: map[string]string{"Provider": "gitlab"}}, fakeSecrets{}); err == nil ||
+	if _, err := PullRequestProviderFor(&models.SourceDefinition{Name: "X", Type: models.SourcePullRequest, Config: map[string]string{"Provider": "gitlab"}}, fakeSecrets{}); err == nil ||
 		!strings.Contains(err.Error(), "has no pull requests") {
 		t.Errorf("unknown provider: %v", err)
+	}
+	code := &models.SourceDefinition{Name: "Code", Type: models.SourceCodeRepo, Config: gh.Config}
+	if _, err := PullRequestProviderFor(code, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "not a pull-request source") {
+		t.Errorf("source code source: %v", err)
 	}
 }
 

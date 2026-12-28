@@ -103,7 +103,7 @@ func TestGitHubPipelinePipelinesAndFilter(t *testing.T) {
 // the previous run on the branch.
 func TestGitHubPipelineGetAndLog(t *testing.T) {
 	f := newFakeGitHub(t)
-	f.handleJSON("/actions/runs/21", map[string]any{"id": 21, "name": "CI", "run_number": 9, "run_attempt": 2, "workflow_id": 77,
+	f.handleJSON("/actions/runs/21", map[string]any{"id": 21, "name": "CI", "run_number": 9, "run_attempt": 2, "workflow_id": 77, "path": ".github/workflows/ci.yml",
 		"status": "completed", "conclusion": "success", "head_branch": "main", "head_sha": "new", "created_at": "2026-10-02T10:00:00Z",
 		"updated_at": "2026-10-02T10:09:00Z"})
 	f.HandleFunc("/api/v3/repos/acme/app/actions/runs/21/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +127,9 @@ func TestGitHubPipelineGetAndLog(t *testing.T) {
 	f.handleJSON("/compare/old...new", map[string]any{"total_commits": 1, "commits": []any{
 		map[string]any{"sha": "new", "commit": map[string]any{"message": "Fix race\n\nbody", "author": map[string]any{"name": "Jane", "email": "j@x"}}},
 	}})
+	f.handleJSON("/actions/jobs/201", map[string]any{"id": 201, "run_id": 21})
+	f.handleJSON("/actions/jobs/9", map[string]any{"id": 9, "run_id": 21})
+	f.handleJSON("/actions/jobs/500", map[string]any{"id": 500, "run_id": 77}) // another run's
 	logs := 0
 	f.HandleFunc("/api/v3/repos/acme/app/actions/jobs/201/logs", func(w http.ResponseWriter, r *http.Request) {
 		logs++
@@ -183,6 +186,12 @@ func TestGitHubPipelineGetAndLog(t *testing.T) {
 	if text, _, err := p.Log(context.Background(), 21, 9); err != nil || !strings.Contains(text, "no longer available on GitHub: HTTP 410") {
 		t.Errorf("expired log = %q, %v", text, err)
 	}
+	if _, _, err := p.Log(context.Background(), 21, 500); err == nil || !strings.Contains(err.Error(), "not of run 21") {
+		t.Errorf("another run's job: err = %v, want a refusal", err)
+	}
+	if _, _, err := p.Log(context.Background(), 21, 501); err == nil {
+		t.Error("an unknown job: want an error")
+	}
 }
 
 // A run's artifacts are listed with their size and expiry; an expired one has
@@ -225,7 +234,7 @@ func TestGitHubPipelineGetArtifactsAndNoEarlierRun(t *testing.T) {
 
 func TestGitHubPipelineChangesEdgeCases(t *testing.T) {
 	ctx := context.Background()
-	base := map[string]any{"id": 41, "workflow_id": 77, "status": "completed", "conclusion": "success",
+	base := map[string]any{"id": 41, "workflow_id": 77, "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success",
 		"head_branch": "main", "head_sha": "new", "created_at": "2026-10-02T10:00:00Z"}
 	setup := func(prev []any) *fakeGitHub {
 		f := newFakeGitHub(t)

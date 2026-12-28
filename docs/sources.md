@@ -186,7 +186,7 @@ Set `AuthType` to `apikey`, `ApiKeyHeader` to the header name your API expects (
 
 ## Pipeline Run
 
-Pipeline Run sources (`pipeline-run`) are **never synced**. One source names one or more pipelines — Azure DevOps build definitions (YAML or classic) by ID or by folder, or GitHub Actions workflows — and the credentials to read them. [`search_pipeline_run`](mcp-tools.md#search_pipeline_run) asks the provider on every call, so its answers are always current, and nothing about runs is stored in Qdrant. The Sources page marks such a source **Live**; it has no Sync button, and `source_sync trigger` answers `live_not_synced` for it.
+Pipeline Run sources (`pipeline-run`) are **never synced**. One source names one or more pipelines — Azure DevOps build definitions (YAML or classic) by ID or by folder, or GitHub Actions workflows — and the credentials to read them. [`search_pipeline_run`](mcp-tools.md#search_pipeline_run) asks the provider on every call, so its answers are always current, and nothing about runs is stored in Qdrant. Only runs of the pipelines an enabled source names can be read, by id or by link; disabling the source closes access. The Sources page marks such a source **Live**; it has no Sync button, and `source_sync trigger` answers `live_not_synced` for it.
 
 What a call reads (Azure DevOps; GitHub reads the equivalents):
 
@@ -209,7 +209,7 @@ Nothing is dropped: `get` lists every failed step and every failed or flaky test
 
 ## Pull Request
 
-Pull Request sources (`pull-request`) are **never synced**: a source names a repository and the credentials to read it, and [`search_pull_request`](mcp-tools.md#search_pull_request) lists and reads its pull requests live. Its `list` mode takes the source's id; every other mode takes a pull request URL and borrows the credentials of the closest configured source, so a Pull Request source isn't required for those.
+Pull Request sources (`pull-request`) are **never synced**: a source names a repository and the credentials to read it, and [`search_pull_request`](mcp-tools.md#search_pull_request) lists and reads its pull requests live. Only repositories with an enabled Pull Request source can be read, whether by listing or by link; the credentials of other sources are never used. Disabling the source closes access.
 
 What can't change is kept in memory (up to 64 MB, least recently used out first), so reviewing a pull request file by file doesn't read it again for every file: each file version (by Azure DevOps blob id, or path at a commit), an iteration's changed files (Azure DevOps) or the changed files and commits at a head commit (GitHub). The pull request's iterations (Azure DevOps) or head commit (GitHub), which decide which of those apply, are kept for 60 seconds: a push shows up in `files` and `diff` within that time (`get` is always current). The identity behind `"me"` or an email in `list` is resolved once per process. The cache lives for the process only.
 

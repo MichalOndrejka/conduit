@@ -2,6 +2,9 @@
 // search_pipeline_run tool. Pipeline-run sources are not synced: a source
 // only names the pipelines (Azure DevOps definitions by id or by folder, or
 // GitHub workflows) and the credentials, and every tool call asks the provider.
+// Only runs of the pipelines an enabled source names can be read, by id or
+// by link (see PipelineProvider.summary); no other source's credentials are
+// ever used.
 //
 // A finished run hardly changes, so the details and logs of completed runs
 // are kept in an in-process cache (see pipeline_cache.go), keyed by the
@@ -11,6 +14,7 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -242,6 +246,8 @@ type pipelineBackend interface {
 	// resolvesPipelines reports whether listing runs needs pipelines first
 	// (an Azure DevOps folder: its pipelines' ids).
 	resolvesPipelines() bool
+	// covers reports whether a run is of one of the source's pipelines.
+	covers(ctx context.Context, s *PipelineRunSummary) (bool, error)
 	list(ctx context.Context, f PipelineRunFilter) ([]PipelineRunSummary, error)
 	// steps reads every stage/job/task (GitHub job/step) of every attempt.
 	steps(ctx context.Context, s *PipelineRunSummary) ([]PipelineStepNode, error)
@@ -254,8 +260,7 @@ type pipelineBackend interface {
 	log(ctx context.Context, s *PipelineRunSummary, logID int64) (string, error)
 }
 
-// PipelineProvider reads the runs of a source's pipelines (or, resolved from
-// a run URL, any run of the project or repository).
+// PipelineProvider reads the runs of a source's pipelines, and of no others.
 type PipelineProvider struct {
 	b          pipelineBackend
 	defaultTop int
@@ -418,20 +423,36 @@ func (p *PipelineProvider) TestAttachments(ctx context.Context, runID int64, tes
 	return out, notes, nil
 }
 
+// ErrRunNotCovered reports a run of a pipeline the source doesn't name.
+var ErrRunNotCovered = errors.New("the run isn't of a pipeline this source covers, so it can't be read")
+
 // summary reads a run's current state. A completed run's is kept for
 // runStateTTL, so paging through its cached details or logs asks the
 // provider nothing; a run in progress is always asked.
+//
+// Every read of a run starts here, and a run of a pipeline the source
+// doesn't name is refused (ErrRunNotCovered). The cache is shared by all
+// sources of the project or repository, so a kept run is checked too.
 func (p *PipelineProvider) summary(ctx context.Context, id int64) (*PipelineRunSummary, error) {
 	key := fmt.Sprintf("%s|summary|%d", p.b.cacheScope(), id)
+	var s *PipelineRunSummary
 	if v, ok := shortCache.get(key); ok {
-		return v.(*PipelineRunSummary), nil
+		s = v.(*PipelineRunSummary)
+	} else {
+		var err error
+		if s, err = p.b.summary(ctx, id); err != nil {
+			return nil, err
+		}
+		if s.completed() {
+			shortCache.put(key, s, runStateTTL)
+		}
 	}
-	s, err := p.b.summary(ctx, id)
+	ok, err := p.b.covers(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("checking which pipelines the source covers: %w", err)
 	}
-	if s.completed() {
-		shortCache.put(key, s, runStateTTL)
+	if !ok {
+		return nil, fmt.Errorf("run %d: %w", id, ErrRunNotCovered)
 	}
 	return s, nil
 }
@@ -554,8 +575,8 @@ func NormalizePipelineFolder(s string) string {
 	return `\` + strings.Trim(s, `\`)
 }
 
-// ResolvedPipelineRun is a run URL matched to the source whose credentials
-// read it.
+// ResolvedPipelineRun is a run URL matched to the pipeline-run source that
+// covers its pipeline.
 type ResolvedPipelineRun struct {
 	Provider *PipelineProvider
 	RunID    int64
@@ -564,152 +585,79 @@ type ResolvedPipelineRun struct {
 
 // ResolvePipelineRunURL parses an Azure DevOps run link
 // ({org}/{project}/_build/results?buildId=N) or a GitHub Actions run link
-// ({server}/{owner}/{repo}/actions/runs/N) and picks the configured source
-// whose credentials read it: a pipeline-run source of the same project or
-// repository first, then any source of the same project/repository, owner
-// or organization. Between equally close sources an enabled one wins.
-func ResolvePipelineRunURL(rawURL string, all []models.SourceDefinition, store secrets.Reader) (*ResolvedPipelineRun, error) {
+// ({server}/{owner}/{repo}/actions/runs/N) and finds the enabled
+// pipeline-run source that covers the run's pipeline. Without one the run
+// can't be read, whatever other sources could reach it.
+func ResolvePipelineRunURL(ctx context.Context, rawURL string, all []models.SourceDefinition, store secrets.Reader) (*ResolvedPipelineRun, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("run URL must be an http(s) URL (got %q)", rawURL)
 	}
-	type candidate struct {
-		src   *models.SourceDefinition
-		rank  int
-		id    int64
-		build func() (pipelineBackend, error)
-	}
-	var best *candidate
+	// Several sources can name pipelines of one project: the first that
+	// covers the run reads it. One that fails doesn't stop the others.
+	var failed error
 	for i := range all {
 		src := &all[i]
-		var c *candidate
-		switch src.GetConfig("Provider") {
-		case "github":
-			if ref, rank, ok := matchGitHubRun(src, u); ok {
-				c = &candidate{src: src, rank: rank, id: ref.id, build: func() (pipelineBackend, error) {
-					g, err := newGitHubSource(src, store)
-					if err != nil {
-						return nil, err
-					}
-					g.owner, g.repo = ref.owner, ref.repo
-					return &githubPipelineClient{g: g}, nil
-				}}
-			}
-		case "", "api", "custom":
-			if ref, rank, ok := matchAdoRun(src, u); ok {
-				c = &candidate{src: src, rank: rank, id: ref.id, build: func() (pipelineBackend, error) {
-					return newAdoPipelineClient(src, store, ref.org, ref.project), nil
-				}}
-			}
-		}
-		if c == nil {
+		if src.Type != models.SourcePipelineRun || src.Disabled {
 			continue
 		}
-		c.rank *= 2
-		if src.Type == models.SourcePipelineRun {
-			c.rank++
+		var id int64
+		var ok bool
+		switch src.GetConfig("Provider") {
+		case "github":
+			id, ok = matchGitHubRun(src, u)
+		case "", "api", "custom":
+			id, ok = matchAdoRun(src, u)
 		}
-		c.rank *= 2
-		if !src.Disabled {
-			c.rank++
+		if !ok {
+			continue
 		}
-		if best == nil || c.rank > best.rank {
-			best = c
+		p, err := PipelineProviderFor(src, store)
+		if err == nil {
+			_, err = p.summary(ctx, id)
+		}
+		switch {
+		case err == nil:
+			return &ResolvedPipelineRun{Provider: p, RunID: id, Source: src}, nil
+		case !errors.Is(err, ErrRunNotCovered) && failed == nil:
+			failed = fmt.Errorf("source %q: %w", src.Name, err)
 		}
 	}
-	if best == nil {
-		return nil, fmt.Errorf("no configured Azure DevOps or GitHub source matches %s — add a source for that "+
-			"organization/server so its credentials can be used, or check the URL is a run link "+
-			"(…/_build/results?buildId={id} or …/{owner}/{repo}/actions/runs/{id})", rawURL)
+	if failed != nil {
+		return nil, failed
 	}
-	b, err := best.build()
-	if err != nil {
-		return nil, err
-	}
-	return &ResolvedPipelineRun{Provider: &PipelineProvider{b: b, defaultTop: DefaultPipelineRuns}, RunID: best.id, Source: best.src}, nil
-}
-
-type adoRunRef struct {
-	org, project string
-	id           int64
+	return nil, fmt.Errorf("no enabled Pipeline Run source covers the pipeline of %s, so it can't be read — "+
+		"the user can add its pipeline to one, or check the URL is a run link "+
+		"(…/_build/results?buildId={id} or …/{owner}/{repo}/actions/runs/{id})", rawURL)
 }
 
 // matchAdoRun matches {org}/{project}/_build/results?buildId={id} (or
-// …/_build?buildId=) against an Azure DevOps source's organization.
-func matchAdoRun(src *models.SourceDefinition, u *url.URL) (adoRunRef, int, bool) {
+// …/_build?buildId=) against an Azure DevOps source's project and returns
+// the run's id.
+func matchAdoRun(src *models.SourceDefinition, u *url.URL) (int64, bool) {
 	org, project, _ := adoSourceScope(src)
-	if org == "" {
-		return adoRunRef{}, 0, false
+	if org == "" || project == "" {
+		return 0, false
 	}
-	ou, err := url.Parse(org)
-	if err != nil || !strings.EqualFold(ou.Host, u.Host) {
-		return adoRunRef{}, 0, false
-	}
-	path := strings.Trim(u.Path, "/")
-	if orgPath := strings.Trim(ou.Path, "/"); orgPath != "" {
-		if !strings.HasPrefix(strings.ToLower(path), strings.ToLower(orgPath)+"/") {
-			return adoRunRef{}, 0, false
-		}
-		path = path[len(orgPath)+1:]
+	path, ok := pathUnder(u, org)
+	if !ok {
+		return 0, false
 	}
 	segs := strings.Split(path, "/")
-	if len(segs) < 2 || segs[1] != "_build" {
-		return adoRunRef{}, 0, false
+	if len(segs) < 2 || segs[1] != "_build" || !strings.EqualFold(segs[0], project) {
+		return 0, false
 	}
 	id, err := strconv.ParseInt(u.Query().Get("buildId"), 10, 64)
-	if err != nil || id <= 0 {
-		return adoRunRef{}, 0, false
-	}
-	ref := adoRunRef{org: org, project: segs[0], id: id}
-	if p, err := url.PathUnescape(ref.project); err == nil {
-		ref.project = p
-	}
-	rank := 1
-	if strings.EqualFold(project, ref.project) {
-		rank = 2
-	}
-	return ref, rank, true
-}
-
-type githubRunRef struct {
-	owner, repo string
-	id          int64
+	return id, err == nil && id > 0
 }
 
 // matchGitHubRun matches {server}/{owner}/{repo}/actions/runs/{id}[/…]
-// against a GitHub source's server.
-func matchGitHubRun(src *models.SourceDefinition, u *url.URL) (githubRunRef, int, bool) {
-	_, webBase, err := GitHubBases(src.GetConfig("GitHubUrl"))
-	if err != nil {
-		return githubRunRef{}, 0, false
+// against a GitHub source's repository and returns the run's id.
+func matchGitHubRun(src *models.SourceDefinition, u *url.URL) (int64, bool) {
+	segs, ok := githubRepoPath(src, u)
+	if !ok || len(segs) < 3 || segs[0] != "actions" || segs[1] != "runs" {
+		return 0, false
 	}
-	wu, err := url.Parse(webBase)
-	if err != nil || !strings.EqualFold(wu.Host, u.Host) {
-		return githubRunRef{}, 0, false
-	}
-	path := strings.Trim(u.Path, "/")
-	if base := strings.Trim(wu.Path, "/"); base != "" {
-		rest, ok := strings.CutPrefix(path, base+"/")
-		if !ok {
-			return githubRunRef{}, 0, false
-		}
-		path = rest
-	}
-	segs := strings.Split(path, "/")
-	if len(segs) < 5 || segs[2] != "actions" || segs[3] != "runs" {
-		return githubRunRef{}, 0, false
-	}
-	id, err := strconv.ParseInt(segs[4], 10, 64)
-	if err != nil || id <= 0 {
-		return githubRunRef{}, 0, false
-	}
-	ref := githubRunRef{owner: segs[0], repo: segs[1], id: id}
-	rank := 1
-	if strings.EqualFold(src.GetConfig("GitHubOwner"), ref.owner) {
-		rank = 2
-		if strings.EqualFold(src.GetConfig("GitHubRepo"), ref.repo) {
-			rank = 3
-		}
-	}
-	return ref, rank, true
+	id, err := strconv.ParseInt(segs[2], 10, 64)
+	return id, err == nil && id > 0
 }

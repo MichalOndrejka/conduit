@@ -29,6 +29,7 @@ are indented two spaces.
 
 - `EMBEDDING_CONCURRENCY` and `PREPROCESSING_CONCURRENCY`, and `embedding.concurrency` and `preprocessing.concurrency` in `config.json`, are removed and ignored: the picker beside **Sync All** now sets each sync's embedding and preprocessing calls at once too. Remove them from your compose file or `.env`, and set `OLLAMA_NUM_PARALLEL` to match the picker.
 - The default Max input tokens is now 512, the limit of `nomic-embed-text-v2-moe`. A setup that never saved the Embedding settings re-embeds its sources on the next sync; one that saved 8192 keeps it, so set it to 512 in Settings → Embedding if you use that model. Saving that change drops the embeddings of every source and every experience memory, and you then re-sync every source.
+- `search_pull_request` and `search_pipeline_run` now read only what a Pull Request or Pipeline Run source is set up for. If agents open pull requests or runs by link through another source's credentials, add a Pull Request source for each such repository and a Pipeline Run source for each such pipeline.
 
 ### Added
 
@@ -40,6 +41,7 @@ are indented two spaces.
 
 ### Changed
 
+- Agents can read pull requests only of a repository with an enabled Pull Request source, and pipeline runs only of a pipeline an enabled Pipeline Run source covers. Before, a link to any pull request or run in the same organization or server was read with whichever source's credentials fitted, and a disabled source still gave access.
 - On the vector map the mouse wheel zooms, at the cursor, and dragging with the left or middle mouse button moves the map. Before, the wheel only scrolled and zooming needed Ctrl.
 - The vector map samples each source's vectors at random (with Qdrant 1.11 or later) instead of taking the first 200 by ID, so a large source is shown fairly. Both views show the same sample.
 - Errors in the UI (failed syncs, Settings → Verify, source preview and the branch and type pickers) now say what went wrong and what to do, such as lowering Max input tokens, pulling a missing model or checking a credential; the original error is in the tooltip.
