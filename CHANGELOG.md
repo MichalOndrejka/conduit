@@ -30,10 +30,12 @@ are indented two spaces.
 - `EMBEDDING_CONCURRENCY` and `PREPROCESSING_CONCURRENCY`, and `embedding.concurrency` and `preprocessing.concurrency` in `config.json`, are removed and ignored: the picker beside **Sync All** now sets each sync's embedding and preprocessing calls at once too. Remove them from your compose file or `.env`, and set `OLLAMA_NUM_PARALLEL` to match the picker.
 - The default Max input tokens is now 512, the limit of `nomic-embed-text-v2-moe`. A setup that never saved the Embedding settings re-embeds its sources on the next sync; one that saved 8192 keeps it, so set it to 512 in Settings → Embedding if you use that model. Saving that change drops the embeddings of every source and every experience memory, and you then re-sync every source.
 - `search_pull_request` and `search_pipeline_run` now read only what a Pull Request or Pipeline Run source is set up for. If agents open pull requests or runs by link through another source's credentials, add a Pull Request source for each such repository and a Pipeline Run source for each such pipeline.
+- Azure DevOps sources with **Verify SSL** off now use `HTTPS_PROXY` like every other source. If you set that variable and your server is reached without the proxy, add the server to `NO_PROXY`.
 
 ### Added
 
 - The vector map has a **Clusters** view beside **Linear**: a UMAP projection that places each vector next to the ones most similar in meaning, so topics form separate groups. It is computed in the background on the first visit and kept until a sync changes the data. While it computes you can watch it: points pop in as their neighbours are found, then drift into their clusters.
+- On phones and narrow windows a top bar with a menu button opens the pages, the theme switch and the version; before, there was no navigation at all.
 - Releases are versioned: the version shows in the sidebar, in `/health`, in the MCP server info and with `conduit version`.
 - Docker images are published for amd64 and arm64 under `X.Y.Z`, `X.Y` and `latest`, with a matching versioned compose file.
 - The Experience page has a search box that finds experiences by meaning, as `experience_retrieve` does, best match first, in pages of 20. The page also shows the day each experience was stored.
@@ -52,6 +54,10 @@ are indented two spaces.
 
 ### Fixed
 
+- A failed save, delete or switch of a source, or a failed save in Settings, showed a bare technical error on an empty page. It now says what went wrong and what to do, and the source form keeps what you filled in.
+- Settings that couldn't be written to `config.json` were used anyway until the next restart; they now stay as they were.
+- Changing Settings during a sync or a search could make it use a mix of old and new values.
+- Azure DevOps sources with **Verify SSL** off ignored the corporate proxy (`HTTPS_PROXY`).
 - Settings reported "deleted" or "cleared" for all experiences, source embeddings and experience embeddings even when Qdrant refused. It now says the action failed, and sources keep their status if nothing was dropped.
 - Deleting an experience that Qdrant couldn't delete looked like nothing happened; the Experience page now says it failed.
 - Pages work better with a keyboard and a screen reader: every field is tied to its label, messages are announced, switches and tiles show the keyboard focus, and the source preview keeps the focus inside while it is open.
@@ -71,5 +77,6 @@ are indented two spaces.
 
 ### Security
 
+- The Settings page no longer sends the saved Qdrant API key to the browser. Leave the field empty to keep the key or use **Remove key** to delete it; a different server needs its own key, so a mistyped URL never receives the saved one.
 - An Azure DevOps source's API key and custom headers are no longer passed on when the server redirects to another host.
 - Built with Go 1.27.5, which fixes vulnerabilities in the standard library, among them an HTTP server crash (GO-2026-6859) and excessive CPU and memory use when handling HTTP requests and JSON (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7051).

@@ -133,6 +133,19 @@ label:not(.tab):has(> .sr-only:focus-visible) { outline: 2px solid #7c3aed; outl
 :where(html.dark) .text-slate-500,
 :where(html.dark) .text-slate-600 { color: #7f8ea3; }
 
+/* The sidebar; opaque, because on narrow screens pages scroll under it. */
+.site-bar { background-color: #0a1020; }
+html:not(.dark) .site-bar { background-color: #ffffff; }
+/* The site menu: what is left of the window under the logo, scrolled if short. */
+.site-menu { max-height: calc(100vh - 4rem); overflow-y: auto; }
+@media (min-width: 768px) {
+  .site-menu { height: calc(100vh - 5rem); max-height: none; }
+}
+/* Keep focused fields clear of the top bar narrow screens have. */
+@media (max-width: 767px) {
+  html { scroll-padding-top: 4.5rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse { animation: none; }
 }

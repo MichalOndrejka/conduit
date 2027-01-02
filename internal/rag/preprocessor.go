@@ -60,7 +60,7 @@ type PreprocessOptions struct {
 // cheap to construct, so callers can build it per sync to pick up live config
 // changes (preprocessing is not captured at startup like the embedding client).
 func NewDocumentPreprocessor(cfg *config.AppConfig) *DocumentPreprocessor {
-	pc := cfg.Preprocessing
+	pc := cfg.Snapshot().Preprocessing
 	prompt := strings.TrimSpace(pc.SystemPrompt)
 	if prompt == "" {
 		prompt = defaultPreprocessPrompt

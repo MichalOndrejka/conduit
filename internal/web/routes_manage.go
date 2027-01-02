@@ -152,7 +152,8 @@ func (s *Server) handleSourceCreatePost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.mgr.Save(r.Context(), "", src); err != nil {
-		httpError(w, err)
+		src.ID = "" // not created: show the form as a new source again
+		s.sourceSaveFailed(w, src, err)
 		return
 	}
 	if r.FormValue("action") == "save_sync" {
@@ -161,10 +162,18 @@ func (s *Server) handleSourceCreatePost(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, "/sources", http.StatusSeeOther)
 }
 
+// sourceSaveFailed shows the form again, as filled in, with the reason.
+func (s *Server) sourceSaveFailed(w http.ResponseWriter, src *models.SourceDefinition, err error) {
+	log.Printf("error: saving source %q: %v", src.Name, err)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusInternalServerError)
+	s.renderSourceForm(w, src, "The source could not be saved. "+s.explainFailure(err, usermsg.VectorStore))
+}
+
 func (s *Server) handleSourceEditGet(w http.ResponseWriter, r *http.Request) {
 	src, err := s.sources.Get(r.PathValue("id"))
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be read.", usermsg.Unknown)
 		return
 	}
 	if src == nil {
@@ -177,7 +186,7 @@ func (s *Server) handleSourceEditGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSourceEditPost(w http.ResponseWriter, r *http.Request) {
 	existing, err := s.sources.Get(r.PathValue("id"))
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be read.", usermsg.Unknown)
 		return
 	}
 	if existing == nil {
@@ -196,7 +205,7 @@ func (s *Server) handleSourceEditPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.mgr.Save(r.Context(), oldCollection, src); err != nil {
-		httpError(w, err)
+		s.sourceSaveFailed(w, src, err)
 		return
 	}
 	if r.FormValue("action") == "save_sync" {
@@ -362,7 +371,7 @@ func (s *Server) writeRepoRefs(w http.ResponseWriter, r *http.Request,
 // sources_delete_post in app/web/routes.py.
 func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Delete(r.Context(), r.PathValue("id")); err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be deleted, so it was kept.", usermsg.VectorStore)
 		return
 	}
 	http.Redirect(w, r, "/sources", http.StatusSeeOther)
@@ -373,7 +382,7 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSourceToggle(w http.ResponseWriter, r *http.Request) {
 	src, err := s.sources.Get(r.PathValue("id"))
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be read.", usermsg.Unknown)
 		return
 	}
 	if src == nil {
@@ -382,7 +391,7 @@ func (s *Server) handleSourceToggle(w http.ResponseWriter, r *http.Request) {
 	}
 	src.Disabled = !src.Disabled
 	if err := s.sources.Save(*src); err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be turned on or off.", usermsg.Unknown)
 		return
 	}
 	http.Redirect(w, r, "/sources", http.StatusSeeOther)
@@ -417,8 +426,7 @@ func (s *Server) handleSyncParallel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("parallel must be %d to %d", config.MinSyncParallel, config.MaxSyncParallel), http.StatusBadRequest)
 		return
 	}
-	s.cfg.Sync.Parallel = n
-	if err := config.Save(s.cfg); err != nil {
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Sync.Parallel = n }); err != nil {
 		httpError(w, err)
 		return
 	}
@@ -446,7 +454,7 @@ func (s *Server) handleSyncCancel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExport(w http.ResponseWriter, _ *http.Request) {
 	stripped, err := s.sources.ExportStripped()
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The sources could not be exported.", usermsg.Unknown)
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="conduit-sources.json"`)
@@ -586,7 +594,7 @@ func (s *Server) handleCredentialEdit(w http.ResponseWriter, r *http.Request) {
 	if renamed != "" && renamed != newName {
 		// Cascade the rename into source configs, like the Python app.
 		if err := s.sources.RenameCredentialReferences(renamed, strings.TrimSpace(newName)); err != nil {
-			httpError(w, err)
+			s.errorPage(w, err, "The credential was renamed, but the sources that use it still have the old name.", usermsg.Unknown)
 			return
 		}
 	}
