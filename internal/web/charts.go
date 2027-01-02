@@ -38,6 +38,15 @@ func ttAttr(t tooltip) string {
 
 func esc(s string) string { return html.EscapeString(s) }
 
+// barLabel shortens a bar's label to the 24 characters its column fits; the
+// tooltip has the whole one.
+func barLabel(s string) string {
+	if r := []rune(s); len(r) > 24 {
+		return string(r[:23]) + "…"
+	}
+	return s
+}
+
 // rankedBar is one item of a ranked horizontal bar chart.
 type rankedBar struct {
 	Label string
@@ -71,11 +80,7 @@ func rankedBars(rows []rankedBar, measure string, w int) template.HTML {
 	fmt.Fprintf(&b, `<line class="viz-axis" x1="%d" y1="0" x2="%d" y2="%d"/>`, labelW, labelW, h)
 	for i, r := range rows {
 		cy := float64(rowH*i + rowH/2)
-		label := r.Label
-		if len(label) > 24 {
-			label = label[:23] + "…"
-		}
-		fmt.Fprintf(&b, `<text class="viz-label" x="0" y="%.1f">%s</text>`, cy+4, esc(label))
+		fmt.Fprintf(&b, `<text class="viz-label" x="0" y="%.1f">%s</text>`, cy+4, esc(barLabel(r.Label)))
 		bw := plotW * r.Value / maxV
 		if bw >= 1 {
 			rr := math.Min(4, bw)
@@ -141,11 +146,7 @@ func stackedBars(rows []stackedBar, series []stackSeries, w int) template.HTML {
 	fmt.Fprintf(&b, `<line class="viz-axis" x1="%d" y1="%d" x2="%d" y2="%d"/>`, labelW, legendH, labelW, h)
 	for i, r := range rows {
 		cy := float64(legendH + rowH*i + rowH/2)
-		label := r.Label
-		if len(label) > 24 {
-			label = label[:23] + "…"
-		}
-		fmt.Fprintf(&b, `<text class="viz-label" x="0" y="%.1f">%s</text>`, cy+4, esc(label))
+		fmt.Fprintf(&b, `<text class="viz-label" x="0" y="%.1f">%s</text>`, cy+4, esc(barLabel(r.Label)))
 		x0 := float64(labelW)
 		y0, y1 := cy-thick/2, cy+thick/2
 		last := -1

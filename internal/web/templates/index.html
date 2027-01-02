@@ -88,15 +88,14 @@
 <script>
 function syncCtl(id, action) {
   fetch('/sources/' + id + '/sync/' + action, {method: 'POST'})
-    .catch(() => showToast('Could not reach Conduit', 'error'));
+    .then(res => { if (!res.ok) throw new Error(res.status); })
+    .catch(() => showToast('Could not ' + action + ' the sync', 'error'));
 }
 // startSync asks the server to sync ids and stays on the page: the event
 // stream shows each source as queued, then its progress.
 function startSync(ids) {
   if (ids.length === 0) return;
-  const body = new URLSearchParams();
-  ids.forEach(id => body.append('ids', id));
-  fetch('/sources/sync-selected', {method: 'POST', body: body, redirect: 'manual'})
+  postIDs('/sources/sync-selected', ids)
     .catch(() => showToast('Could not start the sync', 'error'));
 }
 function syncOne(id) { startSync([id]); }

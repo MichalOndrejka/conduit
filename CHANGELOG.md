@@ -52,6 +52,11 @@ are indented two spaces.
 
 ### Fixed
 
+- Settings reported "deleted" or "cleared" for all experiences, source embeddings and experience embeddings even when Qdrant refused. It now says the action failed, and sources keep their status if nothing was dropped.
+- Deleting an experience that Qdrant couldn't delete looked like nothing happened; the Experience page now says it failed.
+- Pages work better with a keyboard and a screen reader: every field is tied to its label, messages are announced, switches and tiles show the keyboard focus, and the source preview keeps the focus inside while it is open.
+- Error, warning and success messages in the corner were nearly unreadable in light mode, and secondary text was too faint in dark mode.
+- Text shortened in error messages, previews and charts no longer ends in a broken character when the cut falls on an accented letter.
 - The info icons sit centred on the text beside them; they sat a few pixels low, more beside headings.
 - Zooming in on the vector map no longer enlarges the points until they cover each other: they keep their size and spread apart.
 - Repository files saved in UTF-16, UTF-32 or a legacy code page (such as Windows-1250, Windows-1251 or Shift_JIS) are now read and indexed instead of being skipped as binary. Each file's encoding is detected on its own, from its content.
@@ -66,4 +71,5 @@ are indented two spaces.
 
 ### Security
 
+- An Azure DevOps source's API key and custom headers are no longer passed on when the server redirects to another host.
 - Built with Go 1.27.5, which fixes vulnerabilities in the standard library, among them an HTTP server crash (GO-2026-6859) and excessive CPU and memory use when handling HTTP requests and JSON (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7051).

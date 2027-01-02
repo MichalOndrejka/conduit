@@ -366,6 +366,9 @@ func (s *Server) handleExperience(w http.ResponseWriter, r *http.Request) {
 		"Page":    page,
 		"Error":   errMsg,
 	}
+	if r.URL.Query().Get("notice") == "delete_failed" {
+		data["Notice"] = "The experience was not deleted. Check that Qdrant is running, then try again."
+	}
 	if page > 1 {
 		data["PrevPage"] = page - 1
 	}
@@ -402,7 +405,7 @@ func (s *Server) handleExperienceAdd(w http.ResponseWriter, r *http.Request) {
 		log.Printf("experience add failed: %v", err) // e.g. Qdrant offline
 		s.render(w, s.experienceNewTmpl, "base", map[string]any{
 			"Active":    "experience",
-			"Error":     "Failed to save experience: " + err.Error(),
+			"Error":     "Failed to save experience: " + s.friendlyError(err.Error(), usermsg.Unknown),
 			"Situation": situation,
 			"Guidance":  guidance,
 		})
@@ -414,6 +417,8 @@ func (s *Server) handleExperienceAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExperienceDelete(w http.ResponseWriter, r *http.Request) {
 	if err := s.memory.Delete(r.Context(), r.PathValue("id")); err != nil {
 		log.Printf("experience delete failed: %v", err)
+		http.Redirect(w, r, "/experience?notice=delete_failed", http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, "/experience", http.StatusSeeOther)
 }

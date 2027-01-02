@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -487,7 +488,13 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) renderCredentials(w http.ResponseWriter, errMsg string) {
 	creds := s.secrets.ListAll()
-	srcs, _ := s.sources.ListAll()
+	srcs, err := s.sources.ListAll()
+	if err != nil {
+		log.Printf("warning: reading sources for the Credentials page: %v", err)
+		if errMsg == "" {
+			errMsg = "Could not read the sources, so this page can't tell which of them use a credential."
+		}
+	}
 	type credView struct {
 		models.CredentialInfo
 		UsedBy     []string
@@ -618,10 +625,7 @@ func firstLine(text string, maxLen int) string {
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
 		text = text[:i]
 	}
-	if len(text) > maxLen {
-		text = text[:maxLen] + "…"
-	}
-	return text
+	return rag.Truncate(text, maxLen)
 }
 
 // decodeVector handles both Qdrant vector encodings: a plain array, or a

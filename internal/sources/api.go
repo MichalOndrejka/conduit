@@ -76,6 +76,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -487,7 +488,7 @@ func (a *APISource) enrichCommits(ctx context.Context, client *http.Client, comm
 }
 
 func (a *APISource) httpClient() *http.Client {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: a.checkRedirect}
 	if strings.EqualFold(a.src.GetConfig("VerifySSL"), "false") {
 		client.Transport = &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // self-hosted instances with private CAs
@@ -496,6 +497,26 @@ func (a *APISource) httpClient() *http.Client {
 	// Counts requests (and rate-limit refusals) for the sync's statistics.
 	client.Transport = stats.CountingTransport(client.Transport)
 	return client
+}
+
+// checkRedirect keeps the source's API key and custom headers from following a
+// redirect to another host, as net/http already does for Authorization. A
+// redirect within the host or to a subdomain of it keeps them.
+func (a *APISource) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 { // net/http's own limit, which a custom check replaces
+		return errors.New("stopped after 10 redirects")
+	}
+	from, to := via[0].URL.Hostname(), req.URL.Hostname()
+	if strings.EqualFold(to, from) || strings.HasSuffix(strings.ToLower(to), "."+strings.ToLower(from)) {
+		return nil
+	}
+	if strings.EqualFold(a.src.GetConfig("AuthType"), "apikey") {
+		req.Header.Del(a.apiKeyHeader())
+	}
+	for _, h := range a.extraHeaders() {
+		req.Header.Del(h[0])
+	}
+	return nil
 }
 
 func (a *APISource) fetchPage(ctx context.Context, client *http.Client, url string) (any, error) {
@@ -556,16 +577,28 @@ func (a *APISource) applyAuth(req *http.Request) {
 		// the password slot with a blank username.
 		req.SetBasicAuth(cfg.GetConfig("Username"), a.secret(cfg.GetConfig("Password")))
 	case "apikey":
-		header := cfg.GetConfig("ApiKeyHeader")
-		if header == "" {
-			header = "X-Api-Key"
-		}
-		req.Header.Set(header, a.secret(cfg.GetConfig("ApiKeyValue")))
+		req.Header.Set(a.apiKeyHeader(), a.secret(cfg.GetConfig("ApiKeyValue")))
 	}
 }
 
-// applyExtraHeaders parses the Headers config: one "Name: value" per line.
+// apiKeyHeader is the header the API key is sent in.
+func (a *APISource) apiKeyHeader() string {
+	if header := a.src.GetConfig("ApiKeyHeader"); header != "" {
+		return header
+	}
+	return "X-Api-Key"
+}
+
 func (a *APISource) applyExtraHeaders(req *http.Request) {
+	for _, h := range a.extraHeaders() {
+		req.Header.Set(h[0], h[1])
+	}
+}
+
+// extraHeaders parses the Headers config, one "Name: value" per line, into
+// name and value pairs.
+func (a *APISource) extraHeaders() [][2]string {
+	var out [][2]string
 	for _, line := range strings.Split(a.src.GetConfig("Headers"), "\n") {
 		name, value, found := strings.Cut(line, ":")
 		if !found {
@@ -574,9 +607,10 @@ func (a *APISource) applyExtraHeaders(req *http.Request) {
 		name = strings.TrimSpace(name)
 		value = strings.TrimSpace(value)
 		if name != "" && value != "" {
-			req.Header.Set(name, value)
+			out = append(out, [2]string{name, value})
 		}
 	}
+	return out
 }
 
 func (a *APISource) itemsToDocuments(items []any, url string) []models.SourceDocument {

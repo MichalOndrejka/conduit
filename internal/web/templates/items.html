@@ -9,7 +9,7 @@
       <span class="font-mono text-slate-300 truncate">{{.Name}}</span>
       <span class="flex items-center gap-2 shrink-0">
         <span class="text-xs text-slate-500">{{.Doc.ChunkCount}} chunk{{if ne .Doc.ChunkCount 1}}s{{end}}</span>
-        {{if .Doc.URL}}<a href="{{.Doc.URL}}" target="_blank" rel="noopener" class="text-slate-500 hover:text-white" title="Open source">&#8599;</a>{{end}}
+        {{if .Doc.URL}}<a href="{{.Doc.URL}}" target="_blank" rel="noopener" class="text-slate-500 hover:text-white" title="Open source" aria-label="Open the source">&#8599;</a>{{end}}
       </span>
     </div>
     {{else}}
@@ -30,9 +30,9 @@
 </div>
 
 <div class="mb-6 flex gap-2 border-b border-slate-800">
-  <button type="button" id="tab-btn-structure" data-tab="structure"
+  <button type="button" id="tab-btn-structure" data-tab="structure" aria-pressed="true"
           class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-violet-500 text-white">Structure</button>
-  <button type="button" id="tab-btn-chunks" data-tab="chunks"
+  <button type="button" id="tab-btn-chunks" data-tab="chunks" aria-pressed="false"
           class="tab-btn px-4 py-2 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white">Chunks</button>
 </div>
 
@@ -60,7 +60,7 @@
         {{if .Type}}<span class="rounded-full border border-slate-700 px-2 py-0.5">{{.Type}}{{if .Area}} &middot; {{.Area}}{{end}}</span>{{end}}
         {{if .FilesChanged}}<span>{{.FilesChanged}} file{{if ne .FilesChanged "1"}}s{{end}} changed</span>{{end}}
         <span>{{.ChunkCount}} chunk{{if ne .ChunkCount 1}}s{{end}}</span>
-        {{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener" class="text-slate-500 hover:text-white" title="Open source">&#8599;</a>{{end}}
+        {{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener" class="text-slate-500 hover:text-white" title="Open source" aria-label="Open the source">&#8599;</a>{{end}}
       </span>
     </div>
     {{end}}
@@ -98,6 +98,7 @@
     function activate(name) {
       buttons.forEach(function (btn) {
         var active = btn.dataset.tab === name;
+        btn.setAttribute('aria-pressed', String(active));
         btn.classList.toggle('border-violet-500', active);
         btn.classList.toggle('text-white', active);
         btn.classList.toggle('border-transparent', !active);

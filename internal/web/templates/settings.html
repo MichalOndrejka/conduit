@@ -21,27 +21,35 @@
     <h2 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Embedding (Ollama) {{template "tip" "Changing the base URL, model, dimensions or max input tokens drops the embeddings of every source and every experience memory. Sources are marked for re-index; experience memories are lost."}}</h2>
     <div class="space-y-4">
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">Base URL</label>
-        <input name="base_url" value="{{.Cfg.Embedding.BaseURL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">Base URL</span>
+          <input name="base_url" value="{{.Cfg.Embedding.BaseURL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">Model</label>
-        <input name="model" value="{{.Cfg.Embedding.Model}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">Model</span>
+          <input name="model" value="{{.Cfg.Embedding.Model}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
 
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-xs font-medium text-slate-400 mb-1">Dimensions</label>
-          <input name="dimensions" type="number" min="1" step="1" required value="{{.Cfg.Embedding.Dimensions}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          <label class="block">
+            <span class="block text-xs font-medium text-slate-400 mb-1">Dimensions</span>
+            <input name="dimensions" type="number" min="1" step="1" required value="{{.Cfg.Embedding.Dimensions}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          </label>
         </div>
         <div>
-          <label class="block text-xs font-medium text-slate-400 mb-1">Max input tokens</label>
-          <input name="max_input_tokens" type="number" min="1" step="1" required value="{{.Cfg.Embedding.MaxInputTokens}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          <label class="block">
+            <span class="block text-xs font-medium text-slate-400 mb-1">Max input tokens</span>
+            <input name="max_input_tokens" type="number" min="1" step="1" required value="{{.Cfg.Embedding.MaxInputTokens}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          </label>
         </div>
       </div>
-      <div id="embedding-dims-warning" class="hidden rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-xs text-amber-300"></div>
+      <div id="embedding-dims-warning" role="status" class="hidden rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-xs text-amber-300"></div>
     </div>
-    <div id="verify-embedding" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
+    <div id="verify-embedding" role="status" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
     <div class="flex gap-2 mt-5">
       <button type="submit" class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500">Save</button>
       <button type="button" onclick="verifyService('embedding')" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Verify</button>
@@ -53,15 +61,19 @@
     <h2 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Vector store (Qdrant)</h2>
     <div class="space-y-4">
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">URL</label>
-        <input name="qdrant_url" required value="{{.Cfg.Qdrant.URL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">URL</span>
+          <input name="qdrant_url" required value="{{.Cfg.Qdrant.URL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">API key</label>
-        <input name="qdrant_api_key" type="password" autocomplete="off" value="{{.Cfg.Qdrant.APIKey}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">API key</span>
+          <input name="qdrant_api_key" type="password" autocomplete="off" value="{{.Cfg.Qdrant.APIKey}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
     </div>
-    <div id="verify-qdrant" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
+    <div id="verify-qdrant" role="status" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
     <div class="flex gap-2 mt-5">
       <button type="submit" class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500">Save</button>
       <button type="button" onclick="verifyService('qdrant')" class="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Verify</button>
@@ -74,7 +86,7 @@
   <div class="flex items-center justify-between mb-4">
     <h2 class="text-sm font-semibold text-white uppercase tracking-wider">Document preprocessing (Ollama) {{template "tip" "Summarize each document with a local chat model (Ollama, etc.) before chunking — cuts token usage and noise. Documents under 200 characters are passed through untouched, and any model failure keeps the original text."}}</h2>
     <label class="relative inline-flex items-center cursor-pointer" title="Enable preprocessing">
-      <input type="checkbox" name="enabled" id="preprocEnabled" value="on" {{if .Cfg.Preprocessing.Enabled}}checked{{end}}
+      <input type="checkbox" name="enabled" id="preprocEnabled" value="on" aria-label="Enable preprocessing" {{if .Cfg.Preprocessing.Enabled}}checked{{end}}
              onchange="togglePreproc()" class="sr-only peer">
       <span class="w-11 h-6 rounded-full bg-slate-700 transition-colors peer-checked:bg-violet-600
                    after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:h-5 after:w-5
@@ -86,21 +98,27 @@
   <div id="preproc-fields" class="{{if not .Cfg.Preprocessing.Enabled}}hidden{{end}}">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">Base URL</label>
-        <input name="base_url" value="{{.Cfg.Preprocessing.BaseURL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">Base URL</span>
+          <input name="base_url" value="{{.Cfg.Preprocessing.BaseURL}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
       <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1">Model</label>
-        <input name="model" value="{{.Cfg.Preprocessing.Model}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-xs font-medium text-slate-400 mb-1">Model</span>
+          <input name="model" value="{{.Cfg.Preprocessing.Model}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
     </div>
 
     <div class="mt-4">
-      <label class="block text-xs font-medium text-slate-400 mb-1">System prompt</label>
-      <textarea name="system_prompt" rows="3" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono resize-y">{{.Cfg.Preprocessing.SystemPrompt}}</textarea>
+      <label class="block">
+        <span class="block text-xs font-medium text-slate-400 mb-1">System prompt</span>
+        <textarea name="system_prompt" rows="3" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono resize-y">{{.Cfg.Preprocessing.SystemPrompt}}</textarea>
+      </label>
     </div>
     <div class="mt-5">
-      <label class="block text-xs font-medium text-slate-400 mb-3">Apply to source types</label>
+      <div class="block text-xs font-medium text-slate-400 mb-3">Apply to source types</div>
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {{range .PreprocTypes}}
         <label class="cursor-pointer select-none">
@@ -113,7 +131,7 @@
       </div>
     </div>
   </div>
-  <div id="verify-preprocessing" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
+  <div id="verify-preprocessing" role="status" class="hidden mt-3 text-xs px-3 py-2 rounded-lg"></div>
   <div class="flex gap-2 mt-5">
     <button type="submit" class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500">Save</button>
     <button type="button" id="verify-btn-preprocessing" onclick="verifyService('preprocessing')"
@@ -127,8 +145,10 @@
   <h2 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Search</h2>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
     <div>
-      <label class="block text-xs font-medium text-slate-400 mb-1">Pattern search scan limit (chunks) {{template "tip" "How many chunks one pattern_search call reads before it stops and reports truncated. Only each chunk's text is transferred — about 1.8 KB per chunk at the default chunk size, so 50,000 chunks is roughly 90 MB. Raise it for large repositories; lower it if pattern searches are slow. Applies to the next search, no restart needed."}}</label>
-      <input name="pattern_scan_limit" type="number" min="1" max="{{.MaxPatternScanLimit}}" step="1" required value="{{.PatternScanLimit}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+      <label class="block">
+        <span class="block text-xs font-medium text-slate-400 mb-1">Pattern search scan limit (chunks) {{template "tip" "How many chunks one pattern_search call reads before it stops and reports truncated. Only each chunk's text is transferred — about 1.8 KB per chunk at the default chunk size, so 50,000 chunks is roughly 90 MB. Raise it for large repositories; lower it if pattern searches are slow. Applies to the next search, no restart needed."}}</span>
+        <input name="pattern_scan_limit" type="number" min="1" max="{{.MaxPatternScanLimit}}" step="1" required value="{{.PatternScanLimit}}" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+      </label>
     </div>
   </div>
   <div class="flex gap-2 mt-5">
@@ -325,6 +345,9 @@ checkEmbeddingDims();
     experiences_deleted: ['ok', 'All experiences have been deleted.'],
     source_embeddings_cleaned: ['warn', 'Source embeddings cleared. All sources are marked for re-index.'],
     experience_embeddings_cleaned: ['ok', 'Experience embeddings cleared.'],
+    experiences_delete_failed: ['error', 'The experiences could not be deleted. Check that Qdrant is running, then try again.'],
+    source_embeddings_clean_failed: ['error', 'Not all source embeddings could be cleared. Check that Qdrant is running, then try again.'],
+    experience_embeddings_clean_failed: ['error', 'The experience embeddings could not be cleared. Check that Qdrant is running, then try again.'],
   };
   var n = NOTICES[{{.Notice}}];
   if (!n) return;

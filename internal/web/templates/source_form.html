@@ -6,7 +6,7 @@
      submitted as WorkItemTypes through the hidden input. -->
 {{define "type-tiles"}}
 <div class="type-picker">
-  <p class="type-status hidden mb-3 rounded-lg border border-dashed border-slate-700 px-3 py-2 text-sm text-slate-400"></p>
+  <p role="status" class="type-status hidden mb-3 rounded-lg border border-dashed border-slate-700 px-3 py-2 text-sm text-slate-400"></p>
   <div class="type-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
   <input type="hidden" name="WorkItemTypes" class="type-value" value="{{.Source.GetConfig `WorkItemTypes`}}">
 </div>
@@ -15,9 +15,11 @@
 <!-- Pipeline Runs listing size, shared by both tabs. -->
 {{define "pipeline-runs"}}
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">Runs {{template "tip" "How many of the latest runs search_pipeline_run lists when the agent doesn't ask for a number. Runs are read live from the provider, never synced; completed runs are cached in memory."}}</label>
-  <input type="number" name="Runs" min="1" max="100" value="{{or (.Source.GetConfig `Runs`) `5`}}" placeholder="5"
-         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  <label class="block">
+    <span class="block text-sm font-medium text-slate-300 mb-1">Runs {{template "tip" "How many of the latest runs search_pipeline_run lists when the agent doesn't ask for a number. Runs are read live from the provider, never synced; completed runs are cached in memory."}}</span>
+    <input type="number" name="Runs" min="1" max="100" value="{{or (.Source.GetConfig `Runs`) `5`}}" placeholder="5"
+           class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  </label>
 </div>
 {{end}}
 
@@ -26,12 +28,14 @@
 {{define "worktype-picker"}}
 {{$s := .Source}}
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">Area paths {{template "tip" "Comma-separated, e.g. MyProject\\Team A. Sub-areas are included. Empty = every area of the project."}}</label>
-  <input name="AreaPaths" value="{{$s.GetConfig `AreaPaths`}}" placeholder="MyProject\Team A, MyProject\Team B"
-         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  <label class="block">
+    <span class="block text-sm font-medium text-slate-300 mb-1">Area paths {{template "tip" "Comma-separated, e.g. MyProject\\Team A. Sub-areas are included. Empty = every area of the project."}}</span>
+    <input name="AreaPaths" value="{{$s.GetConfig `AreaPaths`}}" placeholder="MyProject\Team A, MyProject\Team B"
+           class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  </label>
 </div>
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">Work item types {{template "tip" "The project's own work item types, as its process defines them. Tick the types to embed."}}</label>
+  <div class="block text-sm font-medium text-slate-300 mb-1">Work item types {{template "tip" "The project's own work item types, as its process defines them. Tick the types to embed."}}</div>
   {{template "type-tiles" .}}
 </div>
 {{end}}
@@ -42,8 +46,8 @@
      submitted as Branch, ticked tags as Tags, both comma-separated. -->
 {{define "refs"}}
 <div class="ref-picker">
-  <label class="block text-sm font-medium text-slate-300 mb-1">Versions {{template "tip" "The branches and tags to embed, each one version of the software. Tick in both tabs to combine them; none ticked = the repository's default branch. A file or commit that is the same in several versions is embedded once and found under each of them."}}</label>
-  <div class="tabs" role="tablist">
+  <div class="block text-sm font-medium text-slate-300 mb-1">Versions {{template "tip" "The branches and tags to embed, each one version of the software. Tick in both tabs to combine them; none ticked = the repository's default branch. A file or commit that is the same in several versions is embedded once and found under each of them."}}</div>
+  <div class="tabs" role="radiogroup" aria-label="Versions">
     <label class="tab">
       <input type="radio" name="RefKind" value="branches" class="ref-kind sr-only" checked onchange="showRefKind(this)">
       Branches<span class="ref-count" data-kind="branches"></span>
@@ -54,9 +58,9 @@
     </label>
   </div>
   <div class="tab-panel p-4 space-y-3">
-    <p class="ref-status hidden rounded-lg border border-dashed border-slate-700 px-3 py-2 text-sm text-slate-400"></p>
+    <p role="status" class="ref-status hidden rounded-lg border border-dashed border-slate-700 px-3 py-2 text-sm text-slate-400"></p>
     <input type="search" class="ref-search hidden w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono"
-           placeholder="Filter" oninput="filterRefTiles(this.closest('.ref-picker'))">
+           placeholder="Filter" aria-label="Filter versions" oninput="filterRefTiles(this.closest('.ref-picker'))">
     <div class="ref-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" data-kind="branches"></div>
     <div class="ref-grid hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" data-kind="tags"></div>
   </div>
@@ -69,9 +73,11 @@
 {{define "gh-files"}}
 {{$s := .Source}}
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.md or docs/**. Empty = all files. Each matching file's full content is embedded; binary files and files over 200 KB are skipped."}}</label>
-  <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.md"
-         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  <label class="block">
+    <span class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.md or docs/**. Empty = all files. Each matching file's full content is embedded; binary files and files over 200 KB are skipped."}}</span>
+    <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.md"
+           class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  </label>
 </div>
 {{template "refs" .}}
 {{end}}
@@ -79,13 +85,15 @@
 {{define "gh-labels"}}
 {{$s := .Source}}
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">Issue types {{template "tip" "The organization's issue types, as its admins defined them. Tick the types to embed; none ticked = issues of every type, and issues without one."}}</label>
+  <div class="block text-sm font-medium text-slate-300 mb-1">Issue types {{template "tip" "The organization's issue types, as its admins defined them. Tick the types to embed; none ticked = issues of every type, and issues without one."}}</div>
   {{template "type-tiles" .}}
 </div>
 <div>
-  <label class="block text-sm font-medium text-slate-300 mb-1">Labels {{template "tip" "Comma-separated; an issue with any of them is embedded. Empty = every issue. Open and closed issues are embedded with all their comments; pull requests are not."}}</label>
-  <input name="Labels" value="{{$s.GetConfig `Labels`}}" placeholder="bug, enhancement"
-         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  <label class="block">
+    <span class="block text-sm font-medium text-slate-300 mb-1">Labels {{template "tip" "Comma-separated; an issue with any of them is embedded. Empty = every issue. Open and closed issues are embedded with all their comments; pull requests are not."}}</span>
+    <input name="Labels" value="{{$s.GetConfig `Labels`}}" placeholder="bug, enhancement"
+           class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+  </label>
 </div>
 {{end}}
 
@@ -115,15 +123,17 @@
 
   <!-- Name -->
   <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-    <label class="block text-sm font-medium text-slate-300 mb-1">Name <span class="text-red-400">*</span></label>
-    <input name="name" required value="{{$s.Name}}" placeholder="e.g. Platform backlog"
-           class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-violet-500 focus:outline-none">
+    <label class="block">
+      <span class="block text-sm font-medium text-slate-300 mb-1">Name <span class="text-red-400">*</span></span>
+      <input name="name" required value="{{$s.Name}}" placeholder="e.g. Platform backlog"
+             class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-violet-500 focus:outline-none">
+    </label>
   </div>
 
   <!-- Provider choice — browser-style tabs (.tab / .tab-panel, input.css),
        like every choice that swaps out the inputs underneath it. -->
   <div>
-    <div class="tabs" role="tablist">
+    <div class="tabs" role="radiogroup" aria-label="Provider">
       <label class="tab">
         <input type="radio" name="ProviderTab" value="ado" class="sr-only" {{if ne .Tab "github"}}checked{{end}} onchange="setTab('ado')">
         Azure DevOps
@@ -142,30 +152,38 @@
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Organization URL <span class="text-red-400">*</span> {{template "tip" "https://dev.azure.com/your-org, or your Azure DevOps Server collection URL. Conduit builds the REST URLs from it and the project."}}</label>
-          <input name="AdoOrg" required value="{{or ($s.GetConfig `AdoOrg`) `https://dev.azure.com/`}}"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Organization URL <span class="text-red-400">*</span> {{template "tip" "https://dev.azure.com/your-org, or your Azure DevOps Server collection URL. Conduit builds the REST URLs from it and the project."}}</span>
+            <input name="AdoOrg" required value="{{or ($s.GetConfig `AdoOrg`) `https://dev.azure.com/`}}"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Project <span class="text-red-400">*</span></label>
-          <input name="AdoProject" required value="{{$s.GetConfig `AdoProject`}}" placeholder="MyProject"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Project <span class="text-red-400">*</span></span>
+            <input name="AdoProject" required value="{{$s.GetConfig `AdoProject`}}" placeholder="MyProject"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          </label>
         </div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Personal Access Token {{template "tip" "Used for basic auth. Add tokens on the Credentials page."}}</label>
-          {{$pw := $s.GetConfig `Password`}}
-          <select name="Password" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Personal Access Token {{template "tip" "Used for basic auth. Add tokens on the Credentials page."}}</span>
+            {{$pw := $s.GetConfig `Password`}}
+            <select name="Password" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          </label>
             <option value="">— select credential —</option>
             {{range $creds}}<option value="{{.Name}}" {{if eq .Name $pw}}selected{{end}}>{{.Name}}{{if eq .ID ""}} (not stored){{end}}</option>{{end}}
           </select>
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">API version {{template "tip" "7.1 works with Azure DevOps Services and Server 2022+. Older servers need e.g. 6.0 (Server 2020)."}}</label>
-          <input name="AdoApiVersion" value="{{or ($s.GetConfig `AdoApiVersion`) `7.1`}}"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">API version {{template "tip" "7.1 works with Azure DevOps Services and Server 2022+. Older servers need e.g. 6.0 (Server 2020)."}}</span>
+            <input name="AdoApiVersion" value="{{or ($s.GetConfig `AdoApiVersion`) `7.1`}}"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
 
@@ -174,9 +192,9 @@
 
       {{else if $isDualMode}}
       <div>
-        <label class="block text-sm font-medium text-slate-300 mb-1">Fetch as {{template "tip" "Files: embed matching files from a repository. Work items: query work items directly and pick which types to embed."}}</label>
+        <div class="block text-sm font-medium text-slate-300 mb-1">Fetch as {{template "tip" "Files: embed matching files from a repository. Work items: query work items directly and pick which types to embed."}}</div>
         <input type="hidden" name="FetchMode" class="fetch-mode-value" value="{{$fetchMode}}">
-        <div class="tabs" role="tablist">
+        <div class="tabs" role="radiogroup" aria-label="Fetch as">
           <label class="tab">
             <input type="radio" name="AdoFetchMode" value="files" class="fetch-mode sr-only" {{if ne $fetchMode "workitems"}}checked{{end}} onchange="updateFetchMode(); loadRefs()">
             Files
@@ -190,14 +208,18 @@
         <div id="fetch-files-fields" class="{{if eq $fetchMode "workitems"}}hidden{{end}} tab-panel p-4 space-y-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label class="block text-sm font-medium text-slate-300 mb-1">Repository name</label>
-              <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
-                     class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+              <label class="block">
+                <span class="block text-sm font-medium text-slate-300 mb-1">Repository name</span>
+                <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
+                       class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+              </label>
             </div>
             <div>
-              <label class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.md. Empty = all files. Each matching file's full content is embedded, not just its metadata."}}</label>
-              <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.md"
-                     class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+              <label class="block">
+                <span class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.md. Empty = all files. Each matching file's full content is embedded, not just its metadata."}}</span>
+                <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.md"
+                       class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+              </label>
             </div>
           </div>
           {{template "refs" .}}
@@ -210,31 +232,37 @@
 
       {{else if eq $s.Type "commit-history"}}
       <div>
-        <label class="block text-sm font-medium text-slate-300 mb-1">Repository name</label>
-        <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
-               class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        <label class="block">
+          <span class="block text-sm font-medium text-slate-300 mb-1">Repository name</span>
+          <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
+                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+        </label>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Max commits {{template "tip" "Per branch or tag, most recent first, fetched in pages of 100. Every commit embeds its full message and the complete diff of every changed file."}}</label>
-          <input type="number" name="Top" min="1" value="{{or ($s.GetConfig `Top`) `100`}}" placeholder="100"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Max commits {{template "tip" "Per branch or tag, most recent first, fetched in pages of 100. Every commit embeds its full message and the complete diff of every changed file."}}</span>
+            <input type="number" name="Top" min="1" value="{{or ($s.GetConfig `Top`) `100`}}" placeholder="100"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
       {{template "refs" .}}
       {{else if eq $s.Type "pull-request"}}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Repository name <span class="text-red-400">*</span></label>
-          <input name="AdoRepo" required value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Repository name <span class="text-red-400">*</span></span>
+            <input name="AdoRepo" required value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
       {{else if eq $s.Type "pipeline-run"}}
       {{$byFolder := ne ($s.GetConfig `PipelineFolder`) ""}}
       <div>
-        <label class="block text-sm font-medium text-slate-300 mb-1">Pipelines {{template "tip" "IDs: list pipelines by their definitionId. Folder: every pipeline in a pipelines folder and its subfolders, looked up on each call so new pipelines are picked up. Runs of all the pipelines are listed together, newest first."}}</label>
-        <div class="tabs" role="tablist">
+        <div class="block text-sm font-medium text-slate-300 mb-1">Pipelines {{template "tip" "IDs: list pipelines by their definitionId. Folder: every pipeline in a pipelines folder and its subfolders, looked up on each call so new pipelines are picked up. Runs of all the pipelines are listed together, newest first."}}</div>
+        <div class="tabs" role="radiogroup" aria-label="Pipelines">
           <label class="tab">
             <input type="radio" name="AdoPipelineScope" value="ids" class="pipeline-scope sr-only" {{if not $byFolder}}checked{{end}} onchange="updatePipelineScope()">
             IDs
@@ -245,14 +273,18 @@
           </label>
         </div>
         <div id="pipeline-ids-fields" class="{{if $byFolder}}hidden{{end}} tab-panel p-4">
-          <label class="block text-sm font-medium text-slate-300 mb-1">Pipeline definition IDs <span class="text-red-400">*</span> {{template "tip" "The definitionId in each pipeline's URL, comma-separated, e.g. 42, 57."}}</label>
-          <input name="DefinitionId" required pattern="\s*\d+\s*(,\s*\d+\s*)*,?\s*" value="{{$s.GetConfig `DefinitionId`}}" placeholder="42, 57"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Pipeline definition IDs <span class="text-red-400">*</span> {{template "tip" "The definitionId in each pipeline's URL, comma-separated, e.g. 42, 57."}}</span>
+            <input name="DefinitionId" required pattern="\s*\d+\s*(,\s*\d+\s*)*,?\s*" value="{{$s.GetConfig `DefinitionId`}}" placeholder="42, 57"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         <div id="pipeline-folder-fields" class="{{if not $byFolder}}hidden{{end}} tab-panel p-4">
-          <label class="block text-sm font-medium text-slate-300 mb-1">Folder <span class="text-red-400">*</span> {{template "tip" `The folder path as the Pipelines page shows it, e.g. \Release\Services. Subfolders are included; \ is every pipeline of the project.`}}</label>
-          <input name="PipelineFolder" required value="{{$s.GetConfig `PipelineFolder`}}" placeholder="\Release\Services"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Folder <span class="text-red-400">*</span> {{template "tip" `The folder path as the Pipelines page shows it, e.g. \Release\Services. Subfolders are included; \ is every pipeline of the project.`}}</span>
+            <input name="PipelineFolder" required value="{{$s.GetConfig `PipelineFolder`}}" placeholder="\Release\Services"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -261,14 +293,18 @@
       {{else}}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Repository name</label>
-          <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Repository name</span>
+            <input name="AdoRepo" value="{{$s.GetConfig `AdoRepo`}}" placeholder="MyRepo"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.cs, *.ts. Empty = all files. Each matching file's full content is embedded, not just its metadata."}}</label>
-          <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.cs, *.ts"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">File filter {{template "tip" "Comma-separated wildcards, e.g. *.cs, *.ts. Empty = all files. Each matching file's full content is embedded, not just its metadata."}}</span>
+            <input name="PathFilter" value="{{$s.GetConfig `PathFilter`}}" placeholder="*.cs, *.ts"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
       {{template "refs" .}}
@@ -289,14 +325,18 @@
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Server URL <span class="text-red-400">*</span> {{template "tip" "https://github.com, or your GitHub Enterprise Server's URL."}}</label>
-          <input name="GitHubUrl" required value="{{or ($s.GetConfig `GitHubUrl`) `https://github.com`}}"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Server URL <span class="text-red-400">*</span> {{template "tip" "https://github.com, or your GitHub Enterprise Server's URL."}}</span>
+            <input name="GitHubUrl" required value="{{or ($s.GetConfig `GitHubUrl`) `https://github.com`}}"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Personal Access Token {{template "tip" "Needs read access to the repository's contents, issues and actions as this source requires. Public repositories also work without one, at a low rate limit. Add tokens on the Credentials page."}}</label>
-          {{$tok := $s.GetConfig `Token`}}
-          <select name="Token" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Personal Access Token {{template "tip" "Needs read access to the repository's contents, issues and actions as this source requires. Public repositories also work without one, at a low rate limit. Add tokens on the Credentials page."}}</span>
+            {{$tok := $s.GetConfig `Token`}}
+            <select name="Token" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
+          </label>
             <option value="">— select credential —</option>
             {{range $creds}}<option value="{{.Name}}" {{if eq .Name $tok}}selected{{end}}>{{.Name}}{{if eq .ID ""}} (not stored){{end}}</option>{{end}}
           </select>
@@ -305,14 +345,18 @@
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Owner <span class="text-red-400">*</span> {{template "tip" "The user or organization that owns the repository."}}</label>
-          <input name="GitHubOwner" required value="{{$s.GetConfig `GitHubOwner`}}" placeholder="my-org"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Owner <span class="text-red-400">*</span> {{template "tip" "The user or organization that owns the repository."}}</span>
+            <input name="GitHubOwner" required value="{{$s.GetConfig `GitHubOwner`}}" placeholder="my-org"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Repository <span class="text-red-400">*</span></label>
-          <input name="GitHubRepo" required value="{{$s.GetConfig `GitHubRepo`}}" placeholder="my-repo"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Repository <span class="text-red-400">*</span></span>
+            <input name="GitHubRepo" required value="{{$s.GetConfig `GitHubRepo`}}" placeholder="my-repo"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
 
@@ -321,9 +365,9 @@
 
       {{else if $isDualMode}}
       <div>
-        <label class="block text-sm font-medium text-slate-300 mb-1">Fetch as {{template "tip" "Files: embed matching files from the repository. Issues: embed the repository's issues with their comments."}}</label>
+        <div class="block text-sm font-medium text-slate-300 mb-1">Fetch as {{template "tip" "Files: embed matching files from the repository. Issues: embed the repository's issues with their comments."}}</div>
         <input type="hidden" name="FetchMode" class="fetch-mode-value" value="{{$fetchMode}}">
-        <div class="tabs" role="tablist">
+        <div class="tabs" role="radiogroup" aria-label="Fetch as">
           <label class="tab">
             <input type="radio" name="GitHubFetchMode" value="files" class="fetch-mode sr-only" {{if ne $fetchMode "workitems"}}checked{{end}} onchange="updateFetchMode(); loadRefs()">
             Files
@@ -346,9 +390,11 @@
       {{else if eq $s.Type "commit-history"}}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Max commits {{template "tip" "Per branch or tag, most recent first. Every commit embeds its full message and the patch of each changed file. GitHub returns no patch for binary or very large files and lists at most 3000 files per commit; the document notes either case."}}</label>
-          <input type="number" name="Top" min="1" value="{{or ($s.GetConfig `Top`) `100`}}" placeholder="100"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Max commits {{template "tip" "Per branch or tag, most recent first. Every commit embeds its full message and the patch of each changed file. GitHub returns no patch for binary or very large files and lists at most 3000 files per commit; the document notes either case."}}</span>
+            <input type="number" name="Top" min="1" value="{{or ($s.GetConfig `Top`) `100`}}" placeholder="100"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
       </div>
       {{template "refs" .}}
@@ -356,9 +402,11 @@
       {{else if eq $s.Type "pipeline-run"}}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Workflows <span class="text-red-400">*</span> {{template "tip" "Each workflow's file name in .github/workflows (e.g. ci.yml) or its numeric ID, comma-separated. Runs of all of them are listed together, newest first."}}</label>
-          <input name="Workflow" required value="{{$s.GetConfig `Workflow`}}" placeholder="ci.yml, release.yml"
-                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          <label class="block">
+            <span class="block text-sm font-medium text-slate-300 mb-1">Workflows <span class="text-red-400">*</span> {{template "tip" "Each workflow's file name in .github/workflows (e.g. ci.yml) or its numeric ID, comma-separated. Runs of all of them are listed together, newest first."}}</span>
+            <input name="Workflow" required value="{{$s.GetConfig `Workflow`}}" placeholder="ci.yml, release.yml"
+                   class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono">
+          </label>
         </div>
         {{template "pipeline-runs" .}}
       </div>
@@ -386,18 +434,18 @@
        current (unsaved) config, so mistakes in field mappings/auth surface
        before Create/Save & sync. A modal rather than an inline panel, since
        an ordinary form field wouldn't hold document-sized text well. -->
-  <div id="preview-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+  <div id="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-title" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
     <div class="absolute inset-0 bg-black/60" onclick="closePreview()"></div>
     <div class="relative w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-800 bg-slate-900 shadow-xl">
       <div class="flex items-center justify-between p-5 pb-3 border-b border-slate-800 shrink-0">
         <div class="flex items-center gap-2">
-          <h2 class="text-sm font-medium text-slate-300">Preview</h2>
+          <h2 id="preview-title" class="text-sm font-medium text-slate-300">Preview</h2>
           <span id="preview-total-label" class="text-xs text-slate-500"></span>
         </div>
-        <button type="button" onclick="closePreview()"
+        <button type="button" id="preview-close-btn" onclick="closePreview()"
                 class="text-xs text-slate-500 hover:text-white">Close</button>
       </div>
-      <div id="preview-body" class="space-y-3 text-sm p-5 overflow-y-auto"></div>
+      <div id="preview-body" aria-live="polite" class="space-y-3 text-sm p-5 overflow-y-auto"></div>
       <div id="preview-footer" class="hidden flex items-center justify-between p-5 pt-3 border-t border-slate-800 shrink-0">
         <button type="button" id="preview-prev-btn" onclick="loadPreviewPage(currentPreviewOffset - previewLimit)"
                 class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed">← Previous</button>
@@ -512,11 +560,23 @@ function prepareSubmit() {
 
 function closePreview() {
   document.getElementById('preview-modal').classList.add('hidden');
-  document.removeEventListener('keydown', previewEscHandler);
+  document.removeEventListener('keydown', previewKeyHandler);
+  document.getElementById('preview-btn').focus();
 }
 
-function previewEscHandler(e) {
+// Escape closes the preview, and Tab stays inside it while it is open.
+function previewKeyHandler(e) {
   if (e.key === 'Escape') closePreview();
+  if (e.key !== 'Tab') return;
+  var buttons = [].filter.call(document.querySelectorAll('#preview-modal button'), function (b) {
+    return !b.disabled && b.offsetParent;
+  });
+  var at = buttons.indexOf(document.activeElement);
+  var next = e.shiftKey ? at - 1 : at + 1;
+  if (at < 0 || next < 0 || next >= buttons.length) {
+    e.preventDefault();
+    buttons[e.shiftKey ? buttons.length - 1 : 0].focus();
+  }
 }
 
 var currentPreviewOffset = 0;
@@ -528,7 +588,8 @@ function previewSource() {
   // required fields like a work item type selection are missing.
   if (!prepareSubmit()) return;
   document.getElementById('preview-modal').classList.remove('hidden');
-  document.addEventListener('keydown', previewEscHandler);
+  document.addEventListener('keydown', previewKeyHandler);
+  document.getElementById('preview-close-btn').focus();
   loadPreviewPage(0);
 }
 

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MichalOndrejka/conduit/internal/config"
 	"github.com/MichalOndrejka/conduit/internal/models"
@@ -160,10 +161,14 @@ func (v *VectorStore) do(ctx context.Context, method, path string, body any, out
 	return nil
 }
 
-// Truncate caps a string at n bytes with an ellipsis (for error snippets).
+// Truncate caps a string at n bytes with an ellipsis (for error snippets),
+// backing off to a rune boundary so the result stays valid UTF-8.
 func Truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "…"
 }
