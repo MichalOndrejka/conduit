@@ -30,6 +30,9 @@ func NewService(store *rag.VectorStore, embedding *rag.EmbeddingService) *Servic
 
 // ── Write ──────────────────────────────────────────────────────────────────
 
+// rollbackTimeout bounds removing an entry whose write failed.
+const rollbackTimeout = 10 * time.Second
+
 // Remember embeds situation and stores situation+guidance. Returns the entry UUID.
 func (s *Service) Remember(ctx context.Context, situation, guidance string) (string, error) {
 	entryID := uuid.NewString()
@@ -60,7 +63,12 @@ func (s *Service) Remember(ctx context.Context, situation, guidance string) (str
 	}
 	if err != nil {
 		log.Printf("warning: upsert failed for experience %s — rolling back", entryID)
-		_ = s.store.DeleteByIDs(ctx, Collection, []string{entryID})
+		// Not under ctx: the write may have failed because ctx was cancelled.
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		if rbErr := s.store.DeleteByIDs(rbCtx, Collection, []string{entryID}); rbErr != nil {
+			log.Printf("error: rolling back experience %s also failed, so it may be stored: %v", entryID, rbErr)
+		}
 		return "", err
 	}
 	return entryID, nil

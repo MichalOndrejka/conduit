@@ -50,6 +50,8 @@ textarea.font-mono {
   box-shadow: inset 0 2px 0 #7c3aed;
 }
 .tab:has(:focus-visible) { outline: 2px solid #7c3aed; outline-offset: 2px; }
+/* Tiles and switches also hide their checkbox: show its focus on the label. */
+label:not(.tab):has(> .sr-only:focus-visible) { outline: 2px solid #7c3aed; outline-offset: 2px; border-radius: 0.5rem; }
 .tab-panel {
   border: 1px solid #1e293b;
   border-radius: 0 1rem 1rem 1rem;
@@ -125,6 +127,17 @@ textarea.font-mono {
 .tip.tip-end::after { left: auto; right: -0.5rem; }
 
 /*
+ * Secondary text: slate-500 and slate-600 are under 4.5:1 on the dark
+ * surfaces, so dark mode lifts them to the nearest shade that passes.
+ */
+:where(html.dark) .text-slate-500,
+:where(html.dark) .text-slate-600 { color: #7f8ea3; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse { animation: none; }
+}
+
+/*
  * Light theme. Dark is the hardcoded default palette across the templates
  * (no `dark:` variants are used) — these rules remap the same utility
  * classes to light equivalents when the `dark` class is absent from <html>.
@@ -163,12 +176,14 @@ html:not(.dark) .hover\:text-slate-200:hover { color: #0f172a; }
 html:not(.dark) .hover\:text-slate-300:hover { color: #1e293b; }
 
 /* Status banners (success / error / warning) */
-html:not(.dark) .bg-emerald-950\/50 { background-color: #ecfdf5; }
+html:not(.dark) .bg-emerald-950\/50,
+html:not(.dark) .bg-emerald-950\/95 { background-color: #ecfdf5; }
 html:not(.dark) .border-emerald-800 { border-color: #a7f3d0; }
 html:not(.dark) .text-emerald-300 { color: #047857; }
 
 html:not(.dark) .bg-red-950\/50,
-html:not(.dark) .bg-red-950\/40 { background-color: #fef2f2; }
+html:not(.dark) .bg-red-950\/40,
+html:not(.dark) .bg-red-950\/95 { background-color: #fef2f2; }
 html:not(.dark) .border-red-800,
 html:not(.dark) .border-red-900,
 html:not(.dark) .border-red-900\/50 { border-color: #fecaca; }
@@ -176,7 +191,8 @@ html:not(.dark) .text-red-300,
 html:not(.dark) .text-red-400 { color: #b91c1c; }
 html:not(.dark) .hover\:bg-red-950:hover { background-color: #fee2e2; }
 
-html:not(.dark) .bg-amber-950\/50 { background-color: #fffbeb; }
+html:not(.dark) .bg-amber-950\/50,
+html:not(.dark) .bg-amber-950\/95 { background-color: #fffbeb; }
 html:not(.dark) .border-amber-800 { border-color: #fde68a; }
 html:not(.dark) .text-amber-300,
 html:not(.dark) .text-amber-400\/80 { color: #b45309; }

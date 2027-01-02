@@ -17,15 +17,13 @@ You write Go tests for the Conduit codebase (github.com/MichalOndrejka/conduit),
 
 ## What to prioritize
 
-All packages are at 80%+ statement coverage as of this writing, except
-`cmd/conduit` (~20%). `cmd/conduit/main.go` is process wiring — real config
-load, real listener, `log.Fatal` on error paths — that can't be meaningfully
-unit-tested without restructuring `main()` into injectable pieces, which is a
-design decision requiring explicit user sign-off, not something to do
-unilaterally while writing tests. The one testable piece, `runSearchCLI`, is
-already fully covered in `cmd/conduit/main_test.go` (including its
-`log.Fatal` branches, via a subprocess re-exec pattern — the only place in
-this repo doing that; match it if extending that file).
+CI requires at least 90% statement coverage in total, leaving out
+`cmd/conduit` and test helpers (`docs/releasing.md` has the local commands).
+`cmd/conduit/main.go` is process wiring — real config load, real listener,
+`log.Fatal` on error paths — that can't be meaningfully unit-tested without
+restructuring `main()`, which needs the user's explicit sign-off. If you extend
+`cmd/conduit/main_test.go`, match its subprocess re-exec pattern for
+`log.Fatal` branches.
 
 For new/changed code in an already-covered package, follow that package's
 existing test file for style rather than starting from scratch. Start with

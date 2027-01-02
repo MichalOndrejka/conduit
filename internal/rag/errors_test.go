@@ -18,6 +18,9 @@ func TestTruncateCapsWithAnEllipsis(t *testing.T) {
 	if got := Truncate("abcdef", 3); got != "abc…" {
 		t.Errorf("Truncate = %q", got)
 	}
+	if got := Truncate("ažb", 2); got != "a…" { // "ž" is two bytes: never cut in half
+		t.Errorf("Truncate = %q", got)
+	}
 	if got := Truncate("abc", 3); got != "abc" {
 		t.Errorf("Truncate at the limit = %q", got)
 	}

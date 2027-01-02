@@ -159,3 +159,46 @@ func TestItemsToDocumentsHandlesScalarItems(t *testing.T) {
 		t.Errorf("docs = %+v", docs)
 	}
 }
+
+// A redirect to another server must not carry the source's API key or custom
+// headers with it; Go itself drops only Authorization and cookies.
+func TestRedirectToAnotherHostDropsCredentials(t *testing.T) {
+	var got http.Header
+	record := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte(`{}`))
+	})
+	target := httptest.NewServer(record)
+	defer target.Close()
+	other := strings.Replace(target.URL, "127.0.0.1", "localhost", 1) // another host name
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/away", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other, http.StatusFound) })
+	mux.HandleFunc("/moved", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/new", http.StatusFound) })
+	mux.Handle("/new", record)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a := &APISource{secrets: fakeSecrets{"key": "k3y"}, src: src(map[string]string{
+		"AuthType": "apikey", "ApiKeyHeader": "X-Token", "ApiKeyValue": "key", "Headers": "X-Extra: s3cret",
+	})}
+	for path, want := range map[string]bool{"/away": false, "/moved": true} {
+		if _, err := a.fetchPage(context.Background(), a.httpClient(), srv.URL+path); err != nil {
+			t.Fatal(err)
+		}
+		if kept := got.Get("X-Token") != "" || got.Get("X-Extra") != ""; kept != want {
+			t.Errorf("%s: credentials sent = %v, want %v", path, kept, want)
+		}
+	}
+}
+
+func TestRedirectLoopStops(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/again", http.StatusFound)
+	}))
+	defer srv.Close()
+	a := &APISource{src: src(nil)}
+	if _, err := a.fetchPage(context.Background(), a.httpClient(), srv.URL); err == nil || !strings.Contains(err.Error(), "10 redirects") {
+		t.Errorf("err = %v, want the redirect limit", err)
+	}
+}

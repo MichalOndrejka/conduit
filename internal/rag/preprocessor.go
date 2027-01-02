@@ -225,7 +225,11 @@ func (p *DocumentPreprocessor) summarize(ctx context.Context, docID, text string
 		return text, false
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		log.Printf("warning: reading the preprocessing response for doc %s — keeping original chunk: %v", docID, err)
+		return text, false
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Printf("warning: preprocessing HTTP %d for doc %s — keeping original chunk", resp.StatusCode, docID)
 		return text, false

@@ -15,8 +15,12 @@
   {{template "tip" "Finds the experiences whose situation is closest in meaning to your words, best match first, as experience_retrieve does for agents. Without a search the newest come first."}}
 </form>
 
+{{if .Notice}}
+<script>showToast({{.Notice}}, 'error');</script>
+{{end}}
+
 {{if .Error}}
-<div class="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300 mb-6">{{.Error}}</div>
+<div role="alert" class="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300 mb-6">{{.Error}}</div>
 {{else if not .Entries}}
 <div class="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-slate-400">
   {{if .Query}}No experiences match this search.{{else if gt .Page 1}}No experiences on this page.{{else}}No experience entries stored yet.{{end}}

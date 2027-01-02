@@ -43,6 +43,7 @@ type fakeQdrant struct {
 	deleteFilterCalls []string // collections DeleteByFilter was called against
 	failDeletes       bool     // answer deletes with HTTP 500
 	failList          bool     // answer GET /collections with HTTP 503
+	failDropColl      bool     // answer collection deletes with HTTP 500
 	createCalls       []string
 	deleteCollCalls   []string
 	indexCalls        []string // collections a payload index was created on
@@ -90,6 +91,10 @@ func (q *fakeQdrant) handler() http.HandlerFunc {
 
 		case r.Method == http.MethodDelete && strings.HasPrefix(path, "/collections/"):
 			name := strings.TrimPrefix(path, "/collections/")
+			if q.failDropColl {
+				http.Error(w, `{"status":{"error":"down"}}`, http.StatusInternalServerError)
+				return
+			}
 			delete(q.collections, name)
 			q.deleteCollCalls = append(q.deleteCollCalls, name)
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": true})

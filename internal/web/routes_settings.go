@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -233,37 +234,59 @@ func (s *Server) handleDeleteAllSources(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDeleteAllExperiences(w http.ResponseWriter, r *http.Request) {
-	s.recreateExperience(r.Context())
-	http.Redirect(w, r, "/settings?notice=experiences_deleted", http.StatusSeeOther)
+	s.recreateExperience(w, r, "experiences_deleted", "experiences_delete_failed")
 }
 
 func (s *Server) handleCleanSourceEmbeddings(w http.ResponseWriter, r *http.Request) {
-	for _, col := range models.AllCollections {
-		if col == models.CollectionExperience {
-			continue
-		}
-		if s.vectors.CollectionExists(r.Context(), col) {
-			_ = s.vectors.DeleteCollection(r.Context(), col)
-		}
+	notice := "source_embeddings_cleaned"
+	if err := s.dropSourceCollections(r.Context()); err != nil {
+		log.Printf("warning: cleaning source embeddings: %v", err)
+		notice = "source_embeddings_clean_failed"
 	}
-	// Recreate them empty so search tools never see a missing collection.
-	_ = s.vectors.EnsureCollections(r.Context(), models.AllCollections, s.cfg.Embedding.Dimensions)
-	_ = s.sources.ResetAllSyncStatus("needs-reindex")
-	http.Redirect(w, r, "/settings?notice=source_embeddings_cleaned", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?notice="+notice, http.StatusSeeOther)
 }
 
 func (s *Server) handleCleanExperienceEmbeddings(w http.ResponseWriter, r *http.Request) {
-	s.recreateExperience(r.Context())
-	http.Redirect(w, r, "/settings?notice=experience_embeddings_cleaned", http.StatusSeeOther)
+	s.recreateExperience(w, r, "experience_embeddings_cleaned", "experience_embeddings_clean_failed")
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
+// dropSourceCollections empties every source collection and flags the sources
+// for reindex. If Qdrant can't even be asked what exists, nothing was dropped
+// and the sources keep their status.
+func (s *Server) dropSourceCollections(ctx context.Context) error {
+	existing, err := s.vectors.ListCollections(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, col := range models.AllCollections {
+		if col != models.CollectionExperience && slices.Contains(existing, col) {
+			errs = append(errs, s.vectors.DeleteCollection(ctx, col))
+		}
+	}
+	errs = append(errs,
+		// Recreated empty so search tools never see a missing collection.
+		s.vectors.EnsureCollections(ctx, models.AllCollections, s.cfg.Embedding.Dimensions),
+		s.sources.ResetAllSyncStatus("needs-reindex"),
+	)
+	return errors.Join(errs...)
+}
+
 // recreateExperience drops and recreates the experience collection, so it is
-// emptied but never missing.
-func (s *Server) recreateExperience(ctx context.Context) {
-	_ = s.vectors.DeleteCollection(ctx, models.CollectionExperience)
-	_ = s.vectors.CreateCollection(ctx, models.CollectionExperience, s.cfg.Embedding.Dimensions)
+// emptied but never missing, and answers with the notice for how that went.
+func (s *Server) recreateExperience(w http.ResponseWriter, r *http.Request, done, failed string) {
+	notice := done
+	err := s.vectors.DeleteCollection(r.Context(), models.CollectionExperience)
+	if err == nil || errors.Is(err, rag.ErrCollectionNotFound) {
+		err = s.vectors.CreateCollection(r.Context(), models.CollectionExperience, s.cfg.Embedding.Dimensions)
+	}
+	if err != nil {
+		log.Printf("warning: emptying the experience collection: %v", err)
+		notice = failed
+	}
+	http.Redirect(w, r, "/settings?notice="+notice, http.StatusSeeOther)
 }
 
 func embeddingFromForm(r *http.Request) config.EmbeddingConfig {

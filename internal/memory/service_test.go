@@ -201,6 +201,36 @@ func TestRememberRollsBackOnUpsertFailure(t *testing.T) {
 
 // ── Retrieve ─────────────────────────────────────────────────────────────────
 
+// The write can fail because the caller went away; the entry it may have left
+// behind must still be removed.
+func TestRememberRollsBackAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rolledBack := make(chan struct{}, 1)
+	qdrant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/points/delete") {
+			rolledBack <- struct{}{}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": true})
+			return
+		}
+		cancel()
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer qdrant.Close()
+	embed := embeddingServer(t, []float32{0.1, 0.2, 0.3}, false)
+	defer embed.Close()
+
+	svc := NewService(newVectorStore(t, qdrant), newEmbeddingService(t, embed))
+	if _, err := svc.Remember(ctx, "situation", "guidance"); err == nil {
+		t.Fatal("expected the failed write to be reported")
+	}
+	select {
+	case <-rolledBack:
+	default:
+		t.Error("the entry was not removed after the cancelled write")
+	}
+}
+
 func TestRetrieveMapsPointsToExperienceHits(t *testing.T) {
 	qdrant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{

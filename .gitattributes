@@ -1,0 +1,2 @@
+# gofmt needs LF, also where git checks files out with CRLF (Windows).
+*.go text eol=lf
