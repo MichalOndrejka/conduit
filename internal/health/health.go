@@ -53,7 +53,7 @@ func Start(cfg *config.AppConfig, vectors *rag.VectorStore, embedding *rag.Embed
 	// was down at startup, or its volume was wiped), so tools keep finding
 	// every collection.
 	go m.probe(func(ctx context.Context) error {
-		return vectors.EnsureCollections(ctx, models.AllCollections, cfg.Embedding.Dimensions)
+		return vectors.EnsureCollections(ctx, models.AllCollections, cfg.Snapshot().Embedding.Dimensions)
 	}, m.setQdrant, qdrantRecheck)
 
 	go m.probe(func(ctx context.Context) error {
@@ -116,7 +116,7 @@ func (m *Monitor) Embedding() ProbeState {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s := m.embedding
-	s.Model = m.cfg.Embedding.Model
+	s.Model = m.cfg.Snapshot().Embedding.Model
 	return s
 }
 

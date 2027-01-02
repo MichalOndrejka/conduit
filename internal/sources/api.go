@@ -489,14 +489,24 @@ func (a *APISource) enrichCommits(ctx context.Context, client *http.Client, comm
 
 func (a *APISource) httpClient() *http.Client {
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: a.checkRedirect}
-	if strings.EqualFold(a.src.GetConfig("VerifySSL"), "false") {
-		client.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // self-hosted instances with private CAs
-		}
+	if t := a.transport(); t != nil {
+		client.Transport = t
 	}
 	// Counts requests (and rate-limit refusals) for the sync's statistics.
 	client.Transport = stats.CountingTransport(client.Transport)
 	return client
+}
+
+// transport skips TLS verification when the source asks for it; nil is the
+// default transport.
+func (a *APISource) transport() *http.Transport {
+	if !strings.EqualFold(a.src.GetConfig("VerifySSL"), "false") {
+		return nil
+	}
+	return &http.Transport{
+		Proxy:           http.ProxyFromEnvironment,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // self-hosted instances with private CAs
+	}
 }
 
 // checkRedirect keeps the source's API key and custom headers from following a

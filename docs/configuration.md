@@ -106,6 +106,10 @@ Optional API key sent with every Qdrant request. Required for Qdrant Cloud or
 a self-hosted Qdrant with `QDRANT__SERVICE__API_KEY` set. Override with
 `QDRANT_API_KEY`.
 
+The Settings page never shows the saved key: leave the field empty to keep it,
+or use **Remove key** to delete it. Changing `url` to another server there
+needs that server's key.
+
 ---
 
 ## Chunking

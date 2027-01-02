@@ -47,9 +47,10 @@
 </head>
 <body class="bg-slate-950 text-slate-200 font-sans min-h-screen">
   <div id="toast-container" role="status" class="fixed top-4 right-4 z-50 flex flex-col items-end gap-2 w-full max-w-sm pointer-events-none"></div>
-  <div class="flex min-h-screen">
-    <aside class="w-56 shrink-0 border-r border-slate-800 bg-slate-900/60 p-4 hidden md:flex md:flex-col sticky top-0 h-screen">
-      <a href="/" class="flex items-center gap-2 mb-8">
+  <div class="md:flex min-h-screen">
+    <!-- The sidebar; on narrow screens a top bar whose button opens the rest. -->
+    <aside class="sticky top-0 z-40 flex items-center justify-between border-b border-slate-800 site-bar px-4 py-3 md:block md:z-auto md:w-56 md:h-screen md:shrink-0 md:border-b-0 md:border-r md:p-0">
+      <a href="/" class="flex items-center gap-2 md:px-4 md:pt-4 md:mb-8">
         <svg class="h-8 w-8 shrink-0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
           <defs><linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#8b5cf6"/>
@@ -61,11 +62,17 @@
         </svg>
         <span class="text-lg font-semibold text-white">Conduit</span>
       </a>
+      <button id="menu-button" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-menu"
+              class="rounded-lg border border-slate-700 p-2 text-slate-300 hover:bg-slate-800 md:hidden">
+        <svg aria-hidden="true" class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div id="site-menu" class="site-menu hidden absolute inset-x-0 top-full border-b border-slate-800 site-bar p-4 shadow-xl md:static md:flex md:flex-col md:border-0 md:pt-0 md:shadow-none">
       <nav class="space-y-1 text-sm flex-1">
-        <a href="/sources" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "sources"}}bg-slate-800 text-white{{end}}">Sources</a>
-        <a href="/experience" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "experience"}}bg-slate-800 text-white{{end}}">Experience</a>
-        <a href="/credentials" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "credentials"}}bg-slate-800 text-white{{end}}">Credentials</a>
-        <a href="/settings" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "settings"}}bg-slate-800 text-white{{end}}">Settings</a>
+        <a href="/sources" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "sources"}}bg-slate-800 text-white{{end}}" {{if eq .Active "sources"}}aria-current="page"{{end}}>Sources</a>
+        <a href="/experience" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "experience"}}bg-slate-800 text-white{{end}}" {{if eq .Active "experience"}}aria-current="page"{{end}}>Experience</a>
+        <a href="/credentials" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "credentials"}}bg-slate-800 text-white{{end}}" {{if eq .Active "credentials"}}aria-current="page"{{end}}>Credentials</a>
+        <a href="/settings" class="block rounded-lg px-3 py-2 hover:bg-slate-800 {{if eq .Active "settings"}}bg-slate-800 text-white{{end}}" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
       </nav>
       <button id="theme-toggle" type="button"
               class="flex items-center justify-between w-full rounded-lg px-3 py-2 mb-1 text-sm text-slate-400 hover:bg-slate-800 hover:text-white transition-colors">
@@ -85,6 +92,7 @@
         </span>
       </button>
       <p class="px-3 pt-1 text-xs text-slate-500">{{if eq version "dev"}}dev build{{else}}v{{version}}{{end}}</p>
+      </div>
     </aside>
     <main class="flex-1 min-w-0 p-6 md:p-10 w-full max-w-6xl mx-auto">
       {{block "content" .}}{{end}}
@@ -115,6 +123,25 @@
       });
       document.addEventListener('mouseover', onEnter);
       document.addEventListener('focusin', onEnter);
+    })();
+    // The menu of narrow screens: Escape or a click elsewhere closes it.
+    (function () {
+      var button = document.getElementById('menu-button');
+      var menu = document.getElementById('site-menu');
+      function setOpen(open) {
+        menu.classList.toggle('hidden', !open);
+        button.setAttribute('aria-expanded', String(open));
+      }
+      function isOpen() { return button.getAttribute('aria-expanded') === 'true'; }
+      button.addEventListener('click', function () { setOpen(!isOpen()); });
+      document.addEventListener('click', function (e) {
+        if (isOpen() && !menu.contains(e.target) && !button.contains(e.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || !isOpen()) return;
+        setOpen(false);
+        button.focus();
+      });
     })();
     (function () {
       var sun = document.getElementById('icon-sun');

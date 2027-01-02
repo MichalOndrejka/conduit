@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -444,5 +446,53 @@ func TestRequestsPerSyncFollowsThePicker(t *testing.T) {
 		if got := cfg.RequestsPerSync(); got != want {
 			t.Errorf("RequestsPerSync with parallel %d = %d, want %d", parallel, got, want)
 		}
+	}
+}
+
+func TestUpdateSavesThenAppliesAndSnapshotsStay(t *testing.T) {
+	t.Setenv("CONDUIT_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	cfg := &AppConfig{Qdrant: QdrantConfig{URL: "http://old", APIKey: "k"}}
+	before := cfg.Snapshot()
+	if err := cfg.Update(func(c *AppConfig) { c.Qdrant = QdrantConfig{URL: "http://new"} }); err != nil {
+		t.Fatal(err)
+	}
+	if before.Qdrant.URL != "http://old" || before.Qdrant.APIKey != "k" {
+		t.Errorf("an earlier snapshot changed: %+v", before.Qdrant)
+	}
+	if got := cfg.Snapshot().Qdrant; got != (QdrantConfig{URL: "http://new"}) {
+		t.Errorf("settings in use = %+v", got)
+	}
+	if data, err := os.ReadFile(Path()); err != nil || !strings.Contains(string(data), "http://new") {
+		t.Errorf("config.json = %s, err %v", data, err)
+	}
+}
+
+func TestUpdateThatCannotBeSavedChangesNothing(t *testing.T) {
+	t.Setenv("CONDUIT_CONFIG", filepath.Join(t.TempDir(), "missing", "config.json"))
+	cfg := &AppConfig{Qdrant: QdrantConfig{URL: "http://old"}}
+	if err := cfg.Update(func(c *AppConfig) { c.Qdrant.URL = "http://new" }); err == nil {
+		t.Fatal("expected the failed write to be reported")
+	}
+	if cfg.Qdrant.URL != "http://old" {
+		t.Errorf("URL = %q, want it unchanged", cfg.Qdrant.URL)
+	}
+}
+
+func TestConcurrentUpdatesKeepEachOthersChanges(t *testing.T) {
+	t.Setenv("CONDUIT_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	cfg := &AppConfig{}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := cfg.Update(func(c *AppConfig) { c.Chunking.Overlap++ }); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if cfg.Chunking.Overlap != 20 {
+		t.Errorf("Overlap = %d, want 20", cfg.Chunking.Overlap)
 	}
 }

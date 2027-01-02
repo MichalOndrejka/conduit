@@ -46,10 +46,6 @@ func NewVectorStore(cfg *config.AppConfig) *VectorStore {
 	}
 }
 
-func (v *VectorStore) baseURL() string {
-	return strings.TrimRight(v.cfg.Qdrant.URL, "/")
-}
-
 // ── Wire types ──────────────────────────────────────────────────────────────
 
 // Filter is a minimal Qdrant filter: {"must": [...], "must_not": [...]}.
@@ -131,13 +127,15 @@ func (v *VectorStore) do(ctx context.Context, method, path string, body any, out
 		}
 		rdr = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, v.baseURL()+path, rdr)
+	// One snapshot, so a key is never sent to a URL it wasn't saved with.
+	qc := v.cfg.Snapshot().Qdrant
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(qc.URL, "/")+path, rdr)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if v.cfg.Qdrant.APIKey != "" {
-		req.Header.Set("api-key", v.cfg.Qdrant.APIKey)
+	if qc.APIKey != "" {
+		req.Header.Set("api-key", qc.APIKey)
 	}
 	resp, err := v.httpClient.Do(req)
 	if err != nil {
@@ -229,7 +227,7 @@ func (v *VectorStore) EnsureCollections(ctx context.Context, names []string, dim
 func (v *VectorStore) CreateCollection(ctx context.Context, name string, dimensions int) error {
 	size := dimensions
 	if size <= 0 {
-		size = v.cfg.Embedding.Dimensions
+		size = v.cfg.Snapshot().Embedding.Dimensions
 	}
 	body := map[string]any{
 		"vectors": map[string]any{"size": size, "distance": "Cosine"},

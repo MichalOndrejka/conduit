@@ -47,13 +47,17 @@ var preprocSourceTypes = func() []struct{ Key, Label string } {
 // ── Page ────────────────────────────────────────────────────────────────────
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	cfg := s.cfg.Snapshot()
+	// The page only learns that there is a key, never the key itself.
+	hasQdrantKey := cfg.Qdrant.APIKey != ""
+	cfg.Qdrant.APIKey = ""
 	type preprocTypeView struct {
 		Label, FieldName string
 		Checked          bool
 	}
 	types := make([]preprocTypeView, 0, len(preprocSourceTypes))
 	for _, t := range preprocSourceTypes {
-		checked, ok := s.cfg.Preprocessing.SourceTypes[t.Key]
+		checked, ok := cfg.Preprocessing.SourceTypes[t.Key]
 		if !ok {
 			checked = true // default-on when absent, like the Python template
 		}
@@ -65,13 +69,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, s.settingsTmpl, "base", map[string]any{
 		"Active":       "settings",
-		"Cfg":          s.cfg,
+		"Cfg":          cfg,
+		"HasQdrantKey": hasQdrantKey,
 		"ConfigPath":   config.Path(),
 		"Credentials":  s.secrets.ListAll(),
 		"PreprocTypes": types,
 		"Notice":       r.URL.Query().Get("notice"),
 		// What a search uses now (the config, or the default when unset).
-		"PatternScanLimit":    s.cfg.PatternScanLimit(),
+		"PatternScanLimit":    cfg.PatternScanLimit(),
 		"MaxPatternScanLimit": config.MaxPatternScanLimit,
 	})
 }
@@ -86,7 +91,7 @@ func (s *Server) handleSettingsEmbedding(w http.ResponseWriter, r *http.Request)
 		http.Redirect(w, r, "/settings?notice=embedding_invalid", http.StatusSeeOther)
 		return
 	}
-	old := s.cfg.Embedding
+	old := s.cfg.Snapshot().Embedding
 	ec := embeddingFromForm(r)
 
 	// A change to anything that decides what the vectors are (the model, its
@@ -101,9 +106,8 @@ func (s *Server) handleSettingsEmbedding(w http.ResponseWriter, r *http.Request)
 		old.MaxInputTokens != ec.MaxInputTokens || old.BaseURL != ec.BaseURL ||
 		(recordedOK && recorded.Differs(ec))
 
-	s.cfg.Embedding = ec
-	if err := config.Save(s.cfg); err != nil {
-		httpError(w, err)
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Embedding = ec }); err != nil {
+		s.errorPage(w, err, "The settings could not be saved.", usermsg.Unknown)
 		return
 	}
 
@@ -134,15 +138,45 @@ func (s *Server) handleSettingsQdrant(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings?notice=qdrant_invalid", http.StatusSeeOther)
 		return
 	}
-	s.cfg.Qdrant = config.QdrantConfig{
-		URL:    qdrantURL,
-		APIKey: r.FormValue("qdrant_api_key"),
+	qc, ok := s.qdrantFromForm(r)
+	if !ok {
+		http.Redirect(w, r, "/settings?notice=qdrant_key_needed", http.StatusSeeOther)
+		return
 	}
-	if err := config.Save(s.cfg); err != nil {
-		httpError(w, err)
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Qdrant = qc }); err != nil {
+		s.errorPage(w, err, "The settings could not be saved.", usermsg.Unknown)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=qdrant_saved", http.StatusSeeOther)
+}
+
+// handleSettingsQdrantRemoveKey forgets the saved API key.
+func (s *Server) handleSettingsQdrantRemoveKey(w http.ResponseWriter, r *http.Request) {
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Qdrant.APIKey = "" }); err != nil {
+		s.errorPage(w, err, "The API key could not be removed.", usermsg.Unknown)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=qdrant_key_removed", http.StatusSeeOther)
+}
+
+// qdrantFromForm reads the Qdrant form. An empty key means the saved one, but
+// only for the server it was saved for: ok is false when the form names
+// another server and no key, so a mistyped URL never receives the key.
+func (s *Server) qdrantFromForm(r *http.Request) (qc config.QdrantConfig, ok bool) {
+	qc = config.QdrantConfig{URL: strings.TrimSpace(r.FormValue("qdrant_url")), APIKey: r.FormValue("qdrant_api_key")}
+	saved := s.cfg.Snapshot().Qdrant
+	if qc.APIKey != "" || saved.APIKey == "" {
+		return qc, true
+	}
+	qc.APIKey = saved.APIKey
+	return qc, sameServer(qc.URL, saved.URL)
+}
+
+// sameServer reports whether two URLs have the same scheme, host and port.
+func sameServer(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // ── Save: preprocessing ─────────────────────────────────────────────────────
@@ -150,9 +184,8 @@ func (s *Server) handleSettingsQdrant(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSettingsPreprocessing(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	pc := preprocessingFromForm(r)
-	s.cfg.Preprocessing = pc
-	if err := config.Save(s.cfg); err != nil {
-		httpError(w, err)
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Preprocessing = pc }); err != nil {
+		s.errorPage(w, err, "The settings could not be saved.", usermsg.Unknown)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=preprocessing_saved", http.StatusSeeOther)
@@ -187,10 +220,12 @@ func (s *Server) handleSettingsVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		writeVerify(w, true, fmt.Sprintf("OK — model returned %d-dim vector", len(vec)))
 	case "qdrant":
-		tmp := &config.AppConfig{Qdrant: config.QdrantConfig{
-			URL:    r.FormValue("qdrant_url"),
-			APIKey: r.FormValue("qdrant_api_key"),
-		}}
+		qc, ok := s.qdrantFromForm(r)
+		if !ok {
+			writeVerify(w, false, "This is another server than the saved API key belongs to. Enter its API key, or remove the saved one first if it needs none.")
+			return
+		}
+		tmp := &config.AppConfig{Qdrant: qc}
 		cols, err := rag.NewVectorStore(tmp).ListCollections(ctx)
 		if err != nil {
 			s.writeVerifyError(w, err, usermsg.VectorStore)
@@ -215,7 +250,7 @@ func (s *Server) handleSettingsVerify(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteAllSources(w http.ResponseWriter, r *http.Request) {
 	srcs, err := s.sources.ListAll()
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The sources could not be read.", usermsg.Unknown)
 		return
 	}
 	// Each source's vectors go first, and a source whose vectors can't be
@@ -227,7 +262,7 @@ func (s *Server) handleDeleteAllSources(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if len(failed) > 0 {
-		httpError(w, errors.Join(failed...))
+		s.errorPage(w, errors.Join(failed...), "Some sources could not be deleted, so they were kept.", usermsg.VectorStore)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=sources_deleted", http.StatusSeeOther)
@@ -268,7 +303,7 @@ func (s *Server) dropSourceCollections(ctx context.Context) error {
 	}
 	errs = append(errs,
 		// Recreated empty so search tools never see a missing collection.
-		s.vectors.EnsureCollections(ctx, models.AllCollections, s.cfg.Embedding.Dimensions),
+		s.vectors.EnsureCollections(ctx, models.AllCollections, s.cfg.Snapshot().Embedding.Dimensions),
 		s.sources.ResetAllSyncStatus("needs-reindex"),
 	)
 	return errors.Join(errs...)
@@ -280,7 +315,7 @@ func (s *Server) recreateExperience(w http.ResponseWriter, r *http.Request, done
 	notice := done
 	err := s.vectors.DeleteCollection(r.Context(), models.CollectionExperience)
 	if err == nil || errors.Is(err, rag.ErrCollectionNotFound) {
-		err = s.vectors.CreateCollection(r.Context(), models.CollectionExperience, s.cfg.Embedding.Dimensions)
+		err = s.vectors.CreateCollection(r.Context(), models.CollectionExperience, s.cfg.Snapshot().Embedding.Dimensions)
 	}
 	if err != nil {
 		log.Printf("warning: emptying the experience collection: %v", err)
@@ -352,9 +387,8 @@ func (s *Server) handleSettingsSearch(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings?notice=search_invalid", http.StatusSeeOther)
 		return
 	}
-	s.cfg.Search.PatternScanLimit = limit
-	if err := config.Save(s.cfg); err != nil {
-		httpError(w, err)
+	if err := s.cfg.Update(func(c *config.AppConfig) { c.Search.PatternScanLimit = limit }); err != nil {
+		s.errorPage(w, err, "The settings could not be saved.", usermsg.Unknown)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=search_saved", http.StatusSeeOther)

@@ -1,0 +1,12 @@
+{{define "title"}}Error — Conduit{{end}}
+{{define "content"}}
+<div role="alert" class="max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+  <h1 class="text-xl font-semibold text-white">{{.What}}</h1>
+  <p class="mt-3 text-sm text-slate-300">{{.Why}}</p>
+  <details class="mt-4 text-sm text-slate-400">
+    <summary class="cursor-pointer hover:text-white">Technical details</summary>
+    <p class="mt-2 font-mono text-xs break-words">{{.Detail}}</p>
+  </details>
+  <a href="/sources" class="mt-5 inline-block rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Go to Sources</a>
+</div>
+{{end}}

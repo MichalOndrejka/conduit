@@ -37,8 +37,9 @@ func NewTextChunker(cfg *config.AppConfig) *TextChunker {
 // maxSize is the configured chunk size, clamped to what the embedding model
 // accepts.
 func (c *TextChunker) maxSize() int {
-	size := c.cfg.Chunking.MaxChunkSize
-	tokens := c.cfg.Embedding.MaxInputTokens
+	cfg := c.cfg.Snapshot()
+	size := cfg.Chunking.MaxChunkSize
+	tokens := cfg.Embedding.MaxInputTokens
 	limit := tokens * charsPerToken
 	if size <= limit {
 		return size
@@ -55,7 +56,7 @@ func (c *TextChunker) maxSize() int {
 	return limit
 }
 
-func (c *TextChunker) overlap() int { return c.cfg.Chunking.Overlap }
+func (c *TextChunker) overlap() int { return c.cfg.Snapshot().Chunking.Overlap }
 
 // Chunk splits text into overlapping chunks no larger than maxSize characters.
 //

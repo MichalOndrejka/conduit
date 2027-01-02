@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 )
 
 type EmbeddingConfig struct {
@@ -51,7 +52,7 @@ type SyncConfig struct {
 
 // RequestsPerSync is how many embedding or preprocessing calls one sync
 // makes at once: the Sync All picker's value, as SyncConfig.Parallel says.
-func (c *AppConfig) RequestsPerSync() int { return ClampSyncParallel(c.Sync.Parallel) }
+func (c *AppConfig) RequestsPerSync() int { return ClampSyncParallel(c.Snapshot().Sync.Parallel) }
 
 // Bounds and default of SyncConfig.Parallel.
 const (
@@ -69,6 +70,9 @@ func ClampSyncParallel(n int) int {
 	return min(max(n, MinSyncParallel), MaxSyncParallel)
 }
 
+// AppConfig is every setting. The running services share one *AppConfig, which
+// the Settings page changes while they work: read it with Snapshot and change
+// it with Update. Only startup, before anything runs, uses the fields directly.
 type AppConfig struct {
 	Embedding       EmbeddingConfig     `json:"embedding"`
 	Qdrant          QdrantConfig        `json:"qdrant"`
@@ -77,6 +81,38 @@ type AppConfig struct {
 	Search          SearchConfig        `json:"search"`
 	Sync            SyncConfig          `json:"sync"`
 	SourcesFilePath string              `json:"sources_file_path"`
+}
+
+// valuesMu guards the fields of every AppConfig, and updateMu keeps updates
+// from overwriting each other. They are package variables because a process
+// has one config, and a lock inside the struct would forbid copying it.
+var valuesMu, updateMu sync.Mutex
+
+// Snapshot returns a copy of the current settings that later updates don't
+// touch. Values that belong together, such as a URL and its key, must come
+// from one snapshot. Its maps are shared: don't change them.
+func (c *AppConfig) Snapshot() *AppConfig {
+	valuesMu.Lock()
+	defer valuesMu.Unlock()
+	snap := *c
+	return &snap
+}
+
+// Update applies change to a copy of the settings, saves that to the config
+// file, and only then puts it in use, so settings that couldn't be saved are
+// never half applied. change must replace maps, not modify them.
+func (c *AppConfig) Update(change func(*AppConfig)) error {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	next := c.Snapshot()
+	change(next)
+	if err := Save(next); err != nil {
+		return err
+	}
+	valuesMu.Lock()
+	defer valuesMu.Unlock()
+	*c = *next
+	return nil
 }
 
 // InContainer reports whether Conduit is running inside a container. The
@@ -215,7 +251,7 @@ func Load() (*AppConfig, error) {
 
 // DataDir returns the directory holding sources/credentials/config state.
 func DataDir(cfg *AppConfig) string {
-	return filepath.Dir(cfg.SourcesFilePath)
+	return filepath.Dir(cfg.Snapshot().SourcesFilePath)
 }
 
 // Path returns the resolved config file path, for display on the Settings page.
@@ -224,8 +260,7 @@ func Path() string {
 }
 
 // Save persists cfg to the config file as JSON, mirroring save_config in
-// app/config.py. Connection-affecting fields (embedding/Qdrant) take effect on
-// the next restart, since the RAG services capture their config at startup.
+// app/config.py. To change the settings in use, call Update.
 func Save(cfg *AppConfig) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -256,8 +291,12 @@ const MaxPatternScanLimit = 5_000_000
 // PatternScanLimit is the effective pattern_search scan limit: the
 // configured value capped at MaxPatternScanLimit, or the default when unset.
 func (c *AppConfig) PatternScanLimit() int {
-	if c == nil || c.Search.PatternScanLimit <= 0 {
+	if c == nil {
 		return DefaultPatternScanLimit
 	}
-	return min(c.Search.PatternScanLimit, MaxPatternScanLimit)
+	limit := c.Snapshot().Search.PatternScanLimit
+	if limit <= 0 {
+		return DefaultPatternScanLimit
+	}
+	return min(limit, MaxPatternScanLimit)
 }

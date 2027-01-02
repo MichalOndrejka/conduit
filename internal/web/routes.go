@@ -75,6 +75,7 @@ type Server struct {
 	mapTmpl           *template.Template
 	settingsTmpl      *template.Template
 	statsTmpl         *template.Template
+	errorTmpl         *template.Template
 }
 
 func NewServer(
@@ -116,6 +117,7 @@ func NewServer(
 		mapTmpl:           page("map.html"),
 		settingsTmpl:      page("settings.html"),
 		statsTmpl:         page("stats.html"),
+		errorTmpl:         page("error.html"),
 	}
 	s.watchChanges()
 	return s
@@ -178,6 +180,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings/embedding", s.handleSettingsEmbedding)
 	mux.HandleFunc("POST /settings/qdrant", s.handleSettingsQdrant)
+	mux.HandleFunc("POST /settings/qdrant/remove-key", s.handleSettingsQdrantRemoveKey)
 	mux.HandleFunc("POST /settings/preprocessing", s.handleSettingsPreprocessing)
 	mux.HandleFunc("POST /settings/search", s.handleSettingsSearch)
 	mux.HandleFunc("POST /settings/verify/{service}", s.handleSettingsVerify)
@@ -222,7 +225,7 @@ type sourceRow struct {
 func (s *Server) renderIndex(w http.ResponseWriter, r *http.Request, importMsg, importErr string) {
 	allSources, err := s.sources.ListAll()
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The sources could not be read.", usermsg.Unknown)
 		return
 	}
 	sort.Slice(allSources, func(i, j int) bool {
@@ -255,7 +258,7 @@ func (s *Server) renderIndex(w http.ResponseWriter, r *http.Request, importMsg, 
 func (s *Server) handleSourceItems(w http.ResponseWriter, r *http.Request) {
 	src, err := s.sources.Get(r.PathValue("id"))
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source could not be read.", usermsg.Unknown)
 		return
 	}
 	if src == nil {
@@ -275,7 +278,7 @@ func (s *Server) handleSourceItems(w http.ResponseWriter, r *http.Request) {
 	points, next, err := s.vectors.Scroll(r.Context(), collection, filter, 20,
 		parseScrollOffset(r.URL.Query().Get("offset")), false)
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source's items could not be read.", usermsg.VectorStore)
 		return
 	}
 
@@ -288,7 +291,7 @@ func (s *Server) handleSourceItems(w http.ResponseWriter, r *http.Request) {
 
 	structPoints, capped, err := s.scrollForStructure(r.Context(), collection, filter)
 	if err != nil {
-		httpError(w, err)
+		s.errorPage(w, err, "The source's items could not be read.", usermsg.VectorStore)
 		return
 	}
 	docs := buildDocSummaries(structPoints)
@@ -468,6 +471,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// httpError answers a failed request of a script, which reads only the status.
+// A page the user sees gets errorPage.
 func httpError(w http.ResponseWriter, err error) {
 	log.Printf("error: %v", err)
 	http.Error(w, err.Error(), http.StatusInternalServerError)

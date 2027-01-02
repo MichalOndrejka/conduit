@@ -65,14 +65,14 @@ func (s *EmbeddingService) concurrency() int {
 	return s.cfg.RequestsPerSync()
 }
 
-func (s *EmbeddingService) embeddingURL() string {
-	return strings.TrimRight(s.cfg.Embedding.BaseURL, "/") + "/embeddings"
+func embeddingURL(ec config.EmbeddingConfig) string {
+	return strings.TrimRight(ec.BaseURL, "/") + "/embeddings"
 }
 
 // Embed returns the embedding vector for text, truncating over-long input the
 // same way app/rag/embedding.py does.
 func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, error) {
-	ec := s.cfg.Embedding
+	ec := s.cfg.Snapshot().Embedding
 	maxChars := ec.MaxInputTokens * charsPerToken
 
 	if len(text) > maxChars {
@@ -97,7 +97,7 @@ func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, e
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.embeddingURL(), bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, embeddingURL(ec), bytes.NewReader(reqBody))
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (s *EmbeddingService) Embed(ctx context.Context, text string) ([]float32, e
 // before. It is "" for an endpoint that isn't Ollama or doesn't list the
 // model; only failing to reach the endpoint at all is an error.
 func (s *EmbeddingService) ModelDigest(ctx context.Context) (string, error) {
-	ec := s.cfg.Embedding
+	ec := s.cfg.Snapshot().Embedding
 	root := strings.TrimSuffix(strings.TrimRight(ec.BaseURL, "/"), "/v1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/tags", nil)
 	if err != nil {

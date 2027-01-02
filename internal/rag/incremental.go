@@ -173,7 +173,7 @@ func (d *DocumentIndexer) Prepare(ctx context.Context, collection, preprocess st
 	if err != nil {
 		return "", err
 	}
-	ec := d.embedding.cfg.Embedding
+	ec := d.embedding.cfg.Snapshot().Embedding
 	if digest == "" {
 		// Without a digest the model name alone can't tell another server's
 		// weights apart: the endpoint is part of the fingerprint.

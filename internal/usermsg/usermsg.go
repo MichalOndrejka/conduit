@@ -168,6 +168,7 @@ func guessService(raw, lower string, cfg *config.AppConfig) Service {
 	if host == "" {
 		return Unknown
 	}
+	cfg = cfg.Snapshot()
 	for _, c := range []struct {
 		url string
 		svc Service

@@ -262,12 +262,20 @@ func TestVectorStoreReflectsLiveConfigChanges(t *testing.T) {
 	}
 }
 
-func TestNewVectorStoreBaseURLTrimsTrailingSlash(t *testing.T) {
+func TestTrailingSlashInTheQdrantURLIsTrimmed(t *testing.T) {
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_, _ = w.Write([]byte(`{"result":{"collections":[]}}`))
+	}))
+	defer srv.Close()
 	cfg := &config.AppConfig{}
-	cfg.Qdrant.URL = "https://qdrant.internal:443/"
-	v := NewVectorStore(cfg)
-	if got := v.baseURL(); got != "https://qdrant.internal:443" {
-		t.Errorf("baseURL() = %q, want trailing slash trimmed", got)
+	cfg.Qdrant.URL = srv.URL + "/"
+	if _, err := NewVectorStore(cfg).ListCollections(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/collections" {
+		t.Errorf("path = %q, want /collections", path)
 	}
 }
 
